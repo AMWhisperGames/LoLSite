@@ -431,6 +431,14 @@
       "world_games": 17.2,
       "used": true
     },
+    "Keyd Stars": {
+      "league": "CBLOL",
+      "rating": -0.033,
+      "raw": -0.033,
+      "games": 11,
+      "world_games": 0.0,
+      "used": false
+    },
     "Kiwoom DRX": {
       "league": "LCK",
       "rating": -0.022,
@@ -606,14 +614,6 @@
       "games": 23,
       "world_games": 2.6,
       "used": true
-    },
-    "Vivo Keyd Stars": {
-      "league": "CBLOL",
-      "rating": -0.033,
-      "raw": -0.033,
-      "games": 11,
-      "world_games": 0.0,
-      "used": false
     },
     "paiN Gaming": {
       "league": "CBLOL",
@@ -34695,6 +34695,6 @@
   "games": 1842,
   "from": "2026-01-14",
   "to": "2026-10-13",
-  "synced": "2026-12-10T23:44:46",
+  "synced": "2026-12-12T00:06:50",
   "half_life": 40.0
 }
