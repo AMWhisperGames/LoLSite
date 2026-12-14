@@ -104,25 +104,104 @@ MUST_INCLUDE_IDS = [
     129552,  # The Night Agent
     126308,  # Shōgun (2024)
     106379,  # Fallout
-    # Anime (TMDB TV)
-    95479,  # Attack on Titan
-    85937,  # Demon Slayer
-    100083,  # Jujutsu Kaisen
-    114410,  # Chainsaw Man
-    209867,  # Frieren
-    120089,  # Spy x Family
-    1429,  # Attack on Titan (alt / older entry)
-    46261,  # Naruto Shippuden
-    46298,  # Naruto
-    37854,  # One Piece
+    # Anime (TMDB TV) — pinned so popular titles survive the max-title cut.
+    83097,  # The Promised Neverland
+    131041,  # Blue Lock
+    127532,  # Solo Leveling
+    203737,  # Oshi no Ko
+    240411,  # Dandadan
+    88803,  # Vinland Saga
+    67075,  # Mob Psycho 100
+    112613,  # Ranking of Kings
+    60863,  # Haikyuu
+    65930,  # My Hero Academia
+    61374,  # Tokyo Ghoul
+    42509,  # Steins;Gate
+    30991,  # Cowboy Bebop
+    890,  # Neon Genesis Evangelion
+    72636,  # Made in Abyss
+    105248,  # Cyberpunk: Edgerunners
+    119100,  # Bocchi the Rock!
+    154494,  # Lycoris Recoil
+    83121,  # Kaguya-sama: Love is War
+    110070,  # Horimiya
+    63926,  # One Punch Man
+    86031,  # Dr. Stone
+    88046,  # Fire Force
+    73223,  # Black Clover
+    220542,  # The Apothecary Diaries
+    207784,  # Delicious in Dungeon
+    207468,  # Kaiju No. 8
+    223500,  # Wind Breaker
+    204832,  # Mashle
+    205050,  # Shangri-La Frontier
+    72517,  # Classroom of the Elite
+    65942,  # Re:Zero
+    65844,  # KonoSuba
+    64196,  # Overlord
+    82684,  # That Time I Got Reincarnated as a Slime
+    45782,  # Sword Art Online
+    45845,  # Fate/Zero
+    31724,  # Code Geass
     13916,  # Death Note
     31911,  # Fullmetal Alchemist: Brotherhood
+    46298,  # Hunter x Hunter
     30984,  # Bleach
-    45790,  # Hunter x Hunter (2011)
-    83095,  # The Promised Neverland
-    94605,  # Arcane (animation bridge)
-    60625,  # Rick and Morty
-    95557,  # Invincible
+    46260,  # Naruto
+    37854,  # One Piece
+    1429,  # Attack on Titan
+    85937,  # Demon Slayer
+    95479,  # Jujutsu Kaisen
+    114410,  # Chainsaw Man
+    120089,  # Spy x Family
+    209867,  # Frieren
+    45790,  # JoJo's Bizarre Adventure
+    105009,  # Tokyo Revengers
+    61459,  # Parasyte
+    30981,  # Monster
+    91997,  # Pluto
+    65249,  # Erased
+    61663,  # Your Lie in April
+    24835,  # Clannad
+    42942,  # Angel Beats!
+    39434,  # Anohana
+    75214,  # Violet Evergarden
+    43865,  # Psycho-Pass
+    1095,  # Ghost in the Shell: Stand Alone Complex
+    1063,  # Samurai Champloo
+    26453,  # Trigun
+    60728,  # Kill la Kill
+    21729,  # Gurren Lagann
+    39218,  # Puella Magi Madoka Magica
+    116727,  # Odd Taxi
+    100281,  # Moriarty the Patriot
+    123542,  # Link Click
+    208891,  # Heavenly Delusion
+    83095,  # The Rising of the Shield Hero
+    94664,  # Mushoku Tensei
+    117465,  # Hell's Paradise
+    50712,  # Black Butler
+    46261,  # Fairy Tail
+    37305,  # Soul Eater
+    42410,  # Durarara
+    34121,  # Baccano
+    60808,  # No Game No Life
+    45997,  # The Devil is a Part-Timer!
+    62110,  # Assassination Classroom
+    56351,  # The World God Only Knows
+    42916,  # Toradora
+    62640,  # Nisekoi
+    84669,  # Quintessential Quintuplets
+    96316,  # Rent-a-Girlfriend
+    123876,  # Komi Can't Communicate
+    73833,  # The Ancient Magus Bride
+    85991,  # Fruits Basket
+    56568,  # Nana
+    139130,  # Skip and Loafer
+    209077,  # Undead Unluck
+    217766,  # Zom 100
+    207332,  # Sakamoto Days
+    204635,  # Orb: On the Movements of the Earth
 ]
 MUST_INCLUDE_QUERIES = [
     "Culinary Class Wars",
@@ -176,6 +255,42 @@ MUST_INCLUDE_QUERIES = [
     "Is It Cake",
     "Next in Fashion",
     "Queer Eye",
+    # Anime seeds (search fallback if an id drifts).
+    "The Promised Neverland",
+    "Blue Lock",
+    "Solo Leveling",
+    "Oshi no Ko",
+    "Dandadan",
+    "Vinland Saga",
+    "Mob Psycho 100",
+    "Haikyuu",
+    "My Hero Academia",
+    "Tokyo Ghoul",
+    "Steins;Gate",
+    "Cowboy Bebop",
+    "Neon Genesis Evangelion",
+    "Made in Abyss",
+    "Cyberpunk: Edgerunners",
+    "One Punch Man",
+    "Re:Zero",
+    "Hunter x Hunter",
+    "JoJo's Bizarre Adventure",
+    "Jujutsu Kaisen",
+    "Demon Slayer",
+    "Attack on Titan",
+    "Frieren",
+    "Spy x Family",
+    "Chainsaw Man",
+    "Death Note",
+    "Fullmetal Alchemist: Brotherhood",
+    "Naruto",
+    "One Piece",
+    "Bleach",
+    "Code Geass",
+    "Violet Evergarden",
+    "Erased",
+    "Parasyte",
+    "Monster",
 ]
 
 GENRE_MAP = {
@@ -477,24 +592,28 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
                 time.sleep(0.2)
 
     # Japanese animation / anime (same collab graph as live-action TV).
-    for sort_by in ("popularity.desc", "vote_count.desc"):
-        for page in range(1, 10):
-            if len(seen) >= max_titles * 2:
+    for sort_by in ("popularity.desc", "vote_count.desc", "first_air_date.desc"):
+        pages = 20 if sort_by != "first_air_date.desc" else 12
+        for page in range(1, pages + 1):
+            if len(seen) >= max_titles * 3:
                 break
             print(f"TMDB discover anime sort={sort_by} page {page}…", flush=True)
-            data = tmdb_get(
-                "/discover/tv",
-                api_key,
-                {
-                    "page": page,
-                    "language": "en-US",
-                    "sort_by": sort_by,
-                    "with_genres": "16",
-                    "with_original_language": "ja",
-                    "include_null_first_air_dates": "false",
-                    "vote_count.gte": "25" if sort_by == "vote_count.desc" else "8",
-                },
-            )
+            params = {
+                "page": page,
+                "language": "en-US",
+                "sort_by": sort_by,
+                "with_genres": "16",
+                "with_original_language": "ja",
+                "include_null_first_air_dates": "false",
+            }
+            if sort_by == "vote_count.desc":
+                params["vote_count.gte"] = "25"
+            elif sort_by == "popularity.desc":
+                params["vote_count.gte"] = "8"
+            else:
+                params["vote_count.gte"] = "15"
+                params["first_air_date.gte"] = "2015-01-01"
+            data = tmdb_get("/discover/tv", api_key, params)
             add_page(data.get("results") or [])
             time.sleep(0.2)
 
@@ -728,7 +847,7 @@ def write_js(path: Path, global_name: str, payload: dict) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync unified TV+anime catalog for Whisper Taste.")
-    parser.add_argument("--max", type=int, default=1200, help="Max titles to keep.")
+    parser.add_argument("--max", type=int, default=1400, help="Max titles to keep.")
     parser.add_argument("--out", type=Path, default=ROOT / "media_tv.json")
     parser.add_argument("--out-js", type=Path, default=ROOT / "media.js")
     parser.add_argument("--out-json", type=Path, default=ROOT / "media.json")
