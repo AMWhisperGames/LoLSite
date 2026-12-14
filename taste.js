@@ -335,8 +335,20 @@ function dominantSeedMedium() {
   return null;
 }
 
+const PREDICT_TYPES = ["Scripted", "Reality", "Documentary", "News", "Talk", "Talk Show", "Miniseries"];
+const PREDICT_RATINGS = ["TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA", "NR"];
+
 function predictFeatureNames() {
-  return Object.keys(VIBE_NAMES).concat(["__anime", "__live", "__pop", "__quality"], PREDICT_GENRES);
+  return Object.keys(VIBE_NAMES).concat(
+    ["__anime", "__live", "__pop", "__quality", "__votes", "__era", "__ended"],
+    PREDICT_GENRES,
+    PREDICT_TYPES.map(function (t) {
+      return "type:" + t;
+    }),
+    PREDICT_RATINGS.map(function (r) {
+      return "rate:" + r;
+    })
+  );
 }
 
 function predictFeatureVector(item) {
@@ -358,11 +370,20 @@ function predictFeatureVector(item) {
 
   vec[index.__pop] = Math.min(1.5, Math.log1p(item.popularity || 0) / 12);
   vec[index.__quality] = Math.max(0, Math.min(1, (item.score || 50) / 100));
+  vec[index.__votes] = Math.min(1.5, Math.log1p(item.vote_count || 0) / 8);
+  const year = item.year || 0;
+  vec[index.__era] = year ? Math.max(0, Math.min(1, (year - 1970) / 55)) : 0.5;
+  const status = String(item.status || "").toLowerCase();
+  if (status.indexOf("ended") >= 0 || status.indexOf("cancel") >= 0) vec[index.__ended] = 1;
 
   const genres = expandGenres(item.genres || []);
   for (let i = 0; i < genres.length; i += 1) {
     if (index[genres[i]] != null) vec[index[genres[i]]] = 1;
   }
+  const typeKey = "type:" + (item.type || "");
+  if (index[typeKey] != null) vec[index[typeKey]] = 1;
+  const rateKey = "rate:" + (item.rating || "");
+  if (index[rateKey] != null) vec[index[rateKey]] = 1;
   return vec;
 }
 
@@ -765,10 +786,16 @@ function featureSet(item) {
     if (!BRIDGE_TAGS[name] && (tags[i].r || 0) >= 70) weight *= 1.2;
     bag["t:" + name] = Math.max(bag["t:" + name] || 0, weight);
   }
-  const studios = item.studios || [];
-  for (let i = 0; i < studios.length; i += 1) bag["s:" + studios[i]] = 0.55;
-  if (item.network) bag["s:" + item.network] = 0.55;
-  if (item.format) bag["f:" + item.format] = 0.12;
+  const studios = item.companies && item.companies.length ? item.companies : item.studios || [];
+  for (let i = 0; i < studios.length; i += 1) bag["s:" + studios[i]] = 0.7;
+  if (item.network) bag["s:" + item.network] = 0.45;
+  const creators = item.creators || [];
+  for (let i = 0; i < creators.length; i += 1) bag["c:" + creators[i]] = 0.85;
+  const cast = item.cast || [];
+  for (let i = 0; i < Math.min(4, cast.length); i += 1) bag["a:" + cast[i]] = 0.4;
+  if (item.format) bag["f:" + item.format] = 0.1;
+  if (item.type) bag["f:" + item.type] = 0.55;
+  if (item.rating) bag["r:" + item.rating] = 0.5;
   // Soft medium marker only — not enough alone to make every anime match.
   if (isAnimeItem(item)) bag["t:Anime"] = Math.max(bag["t:Anime"] || 0, 0.2);
   return bag;
@@ -1075,10 +1102,17 @@ function scoreCandidate(item, vibeProfile) {
   if (signal < 0.35) popMul *= 0.25;
   else if (signal < 0.8) popMul *= 0.55;
 
+  const showType = String(item.type || "");
+  let typePenalty = 0;
+  if (/^(News|Talk|Talk Show)$/i.test(showType) && signal < 1.2) typePenalty = 1.6;
+  else if (/^Reality$/i.test(showType) && signal < 0.9) typePenalty = 0.85;
+
+  const voteTrust = Math.min(1.15, 0.55 + Math.log1p(item.vote_count || 0) / 10);
   const pop =
     popMul *
     Math.log1p((item.popularity || 0) / 5000) *
-    ((item.score || 50) / 100);
+    ((item.score || 50) / 100) *
+    voteTrust;
 
   // Prefer collab OR strong vibe; pure soft-genre + pop rarely survives.
   if (collabNet < 0.12 && vibeNet < 0.16 && themeNet < 0.55) {
@@ -1090,7 +1124,8 @@ function scoreCandidate(item, vibeProfile) {
     W_THEME * themeNet +
     W_VIBE * vibeNet * 3.2 +
     pop -
-    hard * 2.5;
+    hard * 2.5 -
+    typePenalty;
 
   whyPos.sort(function (a, b) {
     return b.weight - a.weight;
@@ -2201,10 +2236,13 @@ function renderItem() {
   const meta = document.createElement("p");
   meta.className = "muted";
   meta.textContent = [
-    item.format && item.format.replace(/_/g, " "),
+    item.type || (item.format && item.format.replace(/_/g, " ")),
+    item.rating,
+    item.year && String(item.year) + (item.last_year && item.last_year !== item.year ? "–" + item.last_year : ""),
     item.episodes && item.episodes + " ep",
-    item.score && item.score + "%",
-    (item.genres || []).slice(0, 4).join(", "),
+    item.score && item.score + "%" + (item.vote_count ? " (" + item.vote_count + " votes)" : ""),
+    (item.companies || item.studios || []).slice(0, 2).join(", "),
+    (item.genres || []).slice(0, 3).join(", "),
   ]
     .filter(Boolean)
     .join(" · ");

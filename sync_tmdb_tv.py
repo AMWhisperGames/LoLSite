@@ -745,6 +745,102 @@ def vibe_edge_multiplier(src_vibes: set[str], dst_vibes: set[str]) -> float:
     return 0.38
 
 
+def pick_content_rating(content_ratings: dict | None) -> str:
+    """Prefer US TV rating, else first available."""
+    results = (content_ratings or {}).get("results") or []
+    if not results:
+        return ""
+    by_country = {str(r.get("iso_3166_1") or "").upper(): r for r in results}
+    for code in ("US", "GB", "CA", "AU", "JP"):
+        row = by_country.get(code)
+        if row and row.get("rating"):
+            return str(row["rating"]).strip()
+    for row in results:
+        if row.get("rating"):
+            return str(row["rating"]).strip()
+    return ""
+
+
+def compact_credits(detail: dict) -> tuple[list[str], list[str]]:
+    """Return (creators, cast) name lists."""
+    creators: list[str] = []
+    seen_c: set[str] = set()
+    for row in detail.get("created_by") or []:
+        name = (row.get("name") or "").strip()
+        if name and name.lower() not in seen_c:
+            seen_c.add(name.lower())
+            creators.append(name)
+        if len(creators) >= 6:
+            break
+
+    agg = detail.get("aggregate_credits") or {}
+
+    def job_blob(row: dict) -> str:
+        parts: list[str] = []
+        raw_jobs = row.get("jobs")
+        if isinstance(raw_jobs, list):
+            for job in raw_jobs:
+                if isinstance(job, dict):
+                    parts.append(str(job.get("job") or job.get("name") or ""))
+                elif job:
+                    parts.append(str(job))
+        elif raw_jobs:
+            parts.append(str(raw_jobs))
+        if row.get("job"):
+            parts.append(str(row.get("job")))
+        return " ".join(parts).lower()
+
+    # Creator / showrunner style jobs from crew.
+    for row in (agg.get("crew") or [])[:80]:
+        jobs_l = job_blob(row if isinstance(row, dict) else {})
+        if not any(
+            k in jobs_l
+            for k in ("creator", "showrunner", "executive producer", "director", "writer")
+        ):
+            continue
+        name = (row.get("name") or "").strip()
+        if name and name.lower() not in seen_c:
+            seen_c.add(name.lower())
+            creators.append(name)
+        if len(creators) >= 8:
+            break
+
+    cast: list[str] = []
+    seen_a: set[str] = set()
+    cast_rows = list(agg.get("cast") or [])
+    cast_rows.sort(key=lambda r: (int(r.get("order") or 999), -float(r.get("popularity") or 0)))
+    for row in cast_rows[:12]:
+        name = (row.get("name") or "").strip()
+        if name and name.lower() not in seen_a:
+            seen_a.add(name.lower())
+            cast.append(name)
+        if len(cast) >= 8:
+            break
+    return creators[:8], cast[:8]
+
+
+def compact_reviews(reviews: dict | None) -> tuple[int, float]:
+    """Return (review_count, avg_author_rating_0_100)."""
+    block = reviews or {}
+    total = int(block.get("total_results") or len(block.get("results") or []) or 0)
+    ratings: list[float] = []
+    for row in block.get("results") or []:
+        details = row.get("author_details") or {}
+        raw = details.get("rating")
+        if raw is None:
+            continue
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            continue
+        # TMDB review ratings are typically 0–10.
+        if val <= 10:
+            val *= 10.0
+        ratings.append(val)
+    avg = sum(ratings) / len(ratings) if ratings else 0.0
+    return total, round(avg, 1)
+
+
 def pack_tv_item(
     *,
     tv_id: int,
@@ -764,6 +860,17 @@ def pack_tv_item(
     origin_country: list[str] | None = None,
     original_language: str = "",
     keywords: list[str] | None = None,
+    show_type: str = "",
+    companies: list[str] | None = None,
+    content_rating: str = "",
+    creators: list[str] | None = None,
+    cast: list[str] | None = None,
+    vote_count: int = 0,
+    first_air: str = "",
+    last_air: str = "",
+    review_count: int = 0,
+    review_score: float = 0.0,
+    seasons: int = 0,
 ) -> dict:
     genres_n = normalize_genres(genres)
     if anime and "Anime" not in genres_n:
@@ -782,7 +889,11 @@ def pack_tv_item(
         tags.append(kt)
         have.add(kt["n"].lower())
     tags = tags[:14]
-    studios = [network] if network else []
+    company_list = [c for c in (companies or []) if c][:6]
+    studios = company_list[:] if company_list else ([network] if network else [])
+    last_year = 0
+    if len(last_air or "") >= 4 and last_air[:4].isdigit():
+        last_year = int(last_air[:4])
     packed = {
         "id": int(tv_id),
         "kind": "tv",
@@ -798,13 +909,20 @@ def pack_tv_item(
         "tags": tags,
         "score": int(round(score)) if score else 0,
         "popularity": int(round(popularity)) if popularity else 0,
+        "vote_count": int(vote_count or 0),
         "favourites": 0,
         "format": "TV",
+        "type": (show_type or "").strip(),
         "status": status or "",
         "episodes": int(episodes or 0),
+        "seasons": int(seasons or 0),
         "year": int(year or 0),
+        "last_year": int(last_year or 0),
+        "first_air": first_air or "",
+        "last_air": last_air or "",
         "season": "",
         "studios": studios,
+        "companies": company_list,
         "related": related[:12],
     }
     if network:
@@ -813,6 +931,16 @@ def pack_tv_item(
         packed["origin"] = list(origin_country)[:4]
     if original_language:
         packed["lang"] = original_language
+    if content_rating:
+        packed["rating"] = content_rating
+    if creators:
+        packed["creators"] = list(creators)[:8]
+    if cast:
+        packed["cast"] = list(cast)[:8]
+    if review_count:
+        packed["review_count"] = int(review_count)
+    if review_score:
+        packed["review_score"] = float(review_score)
     return packed
 
 
@@ -829,6 +957,18 @@ def tmdb_get(path: str, api_key: str, params: dict | None = None) -> dict:
         q["api_key"] = api_key
     url = f"{TMDB}{path}?{urllib.parse.urlencode(q)}" if q else f"{TMDB}{path}"
     return http_json(url, headers=headers)  # type: ignore[return-value]
+
+
+def tmdb_get_soft(path: str, api_key: str, params: dict | None = None) -> dict:
+    """List/discover helper: skip transient API blanks instead of aborting the sync."""
+    try:
+        return tmdb_get(path, api_key, params)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 500, 502, 503, 504):
+            print(f"  soft-fail {exc.code} on {path}", flush=True)
+            time.sleep(1.2)
+            return {}
+        raise
 
 
 def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
@@ -872,19 +1012,19 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
         if len(seen) >= max_titles * 2:
             break
         print(f"TMDB popular page {page}…", flush=True)
-        data = tmdb_get("/tv/popular", api_key, {"page": page, "language": "en-US"})
+        data = tmdb_get_soft("/tv/popular", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
         time.sleep(0.22)
 
     for page in range(1, 6):
         print(f"TMDB trending week page {page}…", flush=True)
-        data = tmdb_get("/trending/tv/week", api_key, {"page": page, "language": "en-US"})
+        data = tmdb_get_soft("/trending/tv/week", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
         time.sleep(0.22)
 
     for page in range(1, 8):
         print(f"TMDB on_the_air page {page}…", flush=True)
-        data = tmdb_get("/tv/on_the_air", api_key, {"page": page, "language": "en-US"})
+        data = tmdb_get_soft("/tv/on_the_air", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
         time.sleep(0.22)
 
@@ -893,7 +1033,7 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
         if len(seen) >= max_titles * 2:
             break
         print(f"TMDB top_rated page {page}…", flush=True)
-        data = tmdb_get("/tv/top_rated", api_key, {"page": page, "language": "en-US"})
+        data = tmdb_get_soft("/tv/top_rated", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
         time.sleep(0.22)
 
@@ -917,7 +1057,7 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
                 }
                 if genre_id not in open_lang_genres:
                     params["with_original_language"] = "en"
-                data = tmdb_get("/discover/tv", api_key, params)
+                data = tmdb_get_soft("/discover/tv", api_key, params)
                 add_page(data.get("results") or [])
                 time.sleep(0.2)
 
@@ -943,7 +1083,7 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
             else:
                 params["vote_count.gte"] = "15"
                 params["first_air_date.gte"] = "2015-01-01"
-            data = tmdb_get("/discover/tv", api_key, params)
+            data = tmdb_get_soft("/discover/tv", api_key, params)
             add_page(data.get("results") or [])
             time.sleep(0.2)
 
@@ -962,7 +1102,10 @@ def tmdb_pack_show(
         api_key,
         {
             "language": "en-US",
-            "append_to_response": "keywords,recommendations,similar",
+            "append_to_response": (
+                "keywords,recommendations,similar,"
+                "content_ratings,aggregate_credits,reviews"
+            ),
         },
     )
     genres = [g.get("name") or "" for g in (detail.get("genres") or [])]
@@ -974,8 +1117,20 @@ def tmdb_pack_show(
     first = detail.get("first_air_date") or ""
     if len(first) >= 4 and first[:4].isdigit():
         year = int(first[:4])
+    last_air = detail.get("last_air_date") or ""
     vote = float(detail.get("vote_average") or 0) * 10.0  # align to 0–100 like AniList
+    vote_count = int(detail.get("vote_count") or 0)
     pop = float(detail.get("popularity") or 0) * 40.0
+    companies = []
+    for row in detail.get("production_companies") or []:
+        name = (row.get("name") or "").strip()
+        if name:
+            companies.append(name)
+        if len(companies) >= 6:
+            break
+    content_rating = pick_content_rating(detail.get("content_ratings"))
+    creators, cast = compact_credits(detail)
+    review_count, review_score = compact_reviews(detail.get("reviews"))
 
     keywords = []
     for row in ((detail.get("keywords") or {}).get("results") or []):
@@ -996,8 +1151,8 @@ def tmdb_pack_show(
             if not oid or oid == tv_id:
                 continue
             key = f"tv:{oid}"
-            vote_count = float(row.get("vote_count") or 1)
-            w = weight_base * (1.0 + min(3.0, vote_count / 400.0))
+            edge_votes = float(row.get("vote_count") or 1)
+            w = weight_base * (1.0 + min(3.0, edge_votes / 400.0))
             edges[key] = edges.get(key, 0.0) + w
             bucket.add(key)
             if len(related) < 12:
@@ -1034,6 +1189,17 @@ def tmdb_pack_show(
         origin_country=origin,
         original_language=original_language,
         keywords=keywords,
+        show_type=str(detail.get("type") or ""),
+        companies=companies,
+        content_rating=content_rating,
+        creators=creators,
+        cast=cast,
+        vote_count=vote_count,
+        first_air=first,
+        last_air=last_air,
+        review_count=review_count,
+        review_score=review_score,
+        seasons=int(detail.get("number_of_seasons") or 0),
     )
     return item, edges, similar_only
 
