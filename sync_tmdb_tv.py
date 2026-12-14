@@ -375,9 +375,15 @@ def pack_tv_item(
 
 
 def tmdb_get(path: str, api_key: str, params: dict | None = None) -> dict:
-    q = {"api_key": api_key, **(params or {})}
-    url = f"{TMDB}{path}?{urllib.parse.urlencode(q)}"
-    return http_json(url)  # type: ignore[return-value]
+    # v4 read tokens are JWTs; v3 keys are short hex strings.
+    headers = {}
+    q = dict(params or {})
+    if api_key.count(".") >= 2 or api_key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {api_key}"
+    else:
+        q["api_key"] = api_key
+    url = f"{TMDB}{path}?{urllib.parse.urlencode(q)}" if q else f"{TMDB}{path}"
+    return http_json(url, headers=headers)  # type: ignore[return-value]
 
 
 def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
