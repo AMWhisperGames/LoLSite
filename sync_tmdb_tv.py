@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+"""Pull Western TV catalog + collab edges for Whisper Taste.
+
+Prefers TMDB when TMDB_API_KEY is set; otherwise falls back to TVMaze (no key).
+
+  set TMDB_API_KEY=...
+  python sync_tmdb_tv.py
+  python sync_tmdb_tv.py --max 500
+
+Writes:
+  media_tv.json          — TV items + edges (intermediate)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+UA = (
+    "Mozilla/5.0 (compatible; WhisperTaste/1.0; +https://amwhisper.xyz) "
+    "AppleWebKit/537.36"
+)
+TMDB = "https://api.themoviedb.org/3"
+TMDB_IMG = "https://image.tmdb.org/t/p"
+TVMAZE = "https://api.tvmaze.com"
+
+# TMDB genre ids used for CW-style / genre TV discovery.
+TMDB_DISCOVER_GENRES = [
+    10759,  # Action & Adventure
+    10765,  # Sci-Fi & Fantasy
+    18,  # Drama
+    80,  # Crime
+    9648,  # Mystery
+]
+
+GENRE_MAP = {
+    "Action & Adventure": ["Action", "Adventure"],
+    "Sci-Fi & Fantasy": ["Sci-Fi", "Fantasy"],
+    "Science-Fiction": ["Sci-Fi"],
+    "Science Fiction": ["Sci-Fi"],
+    "TV Movie": [],
+    "War & Politics": ["War"],
+    "Children": ["Kids"],
+    "Family": ["Family"],
+    "Soap": ["Drama"],
+}
+
+SUPER_TAG_RULES = [
+    (
+        "Superhero",
+        88,
+        re.compile(
+            r"\b(superhero|vigilante|metahuman|speedster|arrowverse|batman|superman|"
+            r"the flash|green arrow|\barrow\b|daredevil|punisher|defenders|x-?men|mutant|"
+            r"spider-?man|avengers|justice league|legends of tomorrow|supergirl|"
+            r"batman|lucifer|gotham|smallville|titans|doom patrol)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Supernatural",
+        86,
+        re.compile(
+            r"\b(supernatural|vampire|werewolf|demon|angel|witch|hunter|ghost|"
+            r"zombie|occult|haunted|monster of the week)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Procedural",
+        72,
+        re.compile(r"\b(procedural|case.?of.?the.?week|crime lab|detective unit)\b", re.I),
+    ),
+    (
+        "Psychological",
+        80,
+        re.compile(r"\b(psychological|mind games|serial killer|thriller)\b", re.I),
+    ),
+]
+
+
+def http_json(url: str, headers: dict | None = None) -> dict | list:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": UA,
+            "Accept": "application/json",
+            **(headers or {}),
+        },
+    )
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=45) as res:
+                return json.loads(res.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                wait = 8 + attempt * 6
+                print(f"  rate limited, sleep {wait}s", flush=True)
+                time.sleep(wait)
+                continue
+            raise
+    raise RuntimeError(f"request failed: {url}")
+
+
+def clean_text(raw: str | None) -> str:
+    if not raw:
+        return ""
+    text = raw.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")
+    out: list[str] = []
+    skip = False
+    for ch in text:
+        if ch == "<":
+            skip = True
+            continue
+        if ch == ">":
+            skip = False
+            continue
+        if not skip:
+            out.append(ch)
+    return "".join(out).strip()
+
+
+def normalize_genres(raw: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for g in raw:
+        mapped = GENRE_MAP.get(g)
+        names = mapped if mapped is not None else [g]
+        for name in names:
+            name = (name or "").strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            out.append(name)
+    return out
+
+
+def super_tags(title: str, synopsis: str, genres: list[str]) -> list[dict]:
+    hay = f"{title}\n{synopsis}\n{' '.join(genres)}"
+    tags: list[dict] = []
+    for name, rank, pattern in SUPER_TAG_RULES:
+        if pattern.search(hay) or name in genres:
+            tags.append({"n": name, "r": rank})
+    # Genre-driven helpers for anime bridge.
+    if "Horror" in genres and not any(t["n"] == "Supernatural" for t in tags):
+        tags.append({"n": "Supernatural", "r": 70})
+    if "Action" in genres and "Fantasy" in genres and not any(t["n"] == "Superhero" for t in tags):
+        if re.search(r"\b(hero|power|suit|mask)\b", hay, re.I):
+            tags.append({"n": "Superhero", "r": 74})
+    tags.sort(key=lambda t: -t["r"])
+    return tags[:8]
+
+
+def pack_tv_item(
+    *,
+    tv_id: int,
+    title: str,
+    synopsis: str,
+    genres: list[str],
+    image: str,
+    banner: str,
+    score: float,
+    popularity: float,
+    year: int,
+    episodes: int,
+    network: str,
+    status: str,
+    related: list[dict],
+) -> dict:
+    genres_n = normalize_genres(genres)
+    tags = super_tags(title, synopsis, genres_n)
+    studios = [network] if network else []
+    packed = {
+        "id": int(tv_id),
+        "kind": "tv",
+        "title": title,
+        "title_romaji": "",
+        "title_native": "",
+        "image": image or "",
+        "banner": banner or "",
+        "synopsis": clean_text(synopsis)[:600],
+        "genres": genres_n,
+        "tags": tags,
+        "score": int(round(score)) if score else 0,
+        "popularity": int(round(popularity)) if popularity else 0,
+        "favourites": 0,
+        "format": "TV",
+        "status": status or "",
+        "episodes": int(episodes or 0),
+        "year": int(year or 0),
+        "season": "",
+        "studios": studios,
+        "related": related[:12],
+    }
+    if network:
+        packed["network"] = network
+    return packed
+
+
+# --- TMDB path -----------------------------------------------------------------
+
+
+def tmdb_get(path: str, api_key: str, params: dict | None = None) -> dict:
+    q = {"api_key": api_key, **(params or {})}
+    url = f"{TMDB}{path}?{urllib.parse.urlencode(q)}"
+    return http_json(url)  # type: ignore[return-value]
+
+
+def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
+    ids: list[int] = []
+    seen: set[int] = set()
+
+    def add_page(results: list[dict]) -> None:
+        for row in results:
+            tid = int(row.get("id") or 0)
+            if not tid or tid in seen:
+                continue
+            # Skip anime-heavy / kids noise lightly; still allow most scripted TV.
+            origin = row.get("origin_country") or []
+            if origin == ["JP"] and "Animation" in (row.get("genre_ids") or []):
+                continue
+            seen.add(tid)
+            ids.append(tid)
+
+    for page in range(1, 16):
+        if len(ids) >= max_titles:
+            break
+        print(f"TMDB popular page {page}…", flush=True)
+        data = tmdb_get("/tv/popular", api_key, {"page": page, "language": "en-US"})
+        add_page(data.get("results") or [])
+        time.sleep(0.25)
+
+    for genre_id in TMDB_DISCOVER_GENRES:
+        for page in range(1, 5):
+            if len(ids) >= max_titles:
+                break
+            print(f"TMDB discover genre={genre_id} page {page}…", flush=True)
+            data = tmdb_get(
+                "/discover/tv",
+                api_key,
+                {
+                    "page": page,
+                    "language": "en-US",
+                    "sort_by": "popularity.desc",
+                    "with_genres": str(genre_id),
+                    "with_original_language": "en",
+                    "include_null_first_air_dates": "false",
+                },
+            )
+            add_page(data.get("results") or [])
+            time.sleep(0.25)
+
+    return ids[:max_titles]
+
+
+def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
+    detail = tmdb_get(
+        f"/tv/{tv_id}",
+        api_key,
+        {
+            "language": "en-US",
+            "append_to_response": "keywords,recommendations,similar",
+        },
+    )
+    genres = [g.get("name") or "" for g in (detail.get("genres") or [])]
+    networks = detail.get("networks") or []
+    network = (networks[0].get("name") if networks else "") or ""
+    poster = detail.get("poster_path") or ""
+    backdrop = detail.get("backdrop_path") or ""
+    year = 0
+    first = detail.get("first_air_date") or ""
+    if len(first) >= 4 and first[:4].isdigit():
+        year = int(first[:4])
+    vote = float(detail.get("vote_average") or 0) * 10.0  # align to 0–100 like AniList
+    pop = float(detail.get("popularity") or 0) * 40.0
+
+    keywords = []
+    for row in ((detail.get("keywords") or {}).get("results") or []):
+        if row.get("name"):
+            keywords.append(row["name"])
+    synopsis = detail.get("overview") or ""
+    if keywords:
+        synopsis = synopsis + "\n" + ", ".join(keywords[:12])
+
+    related: list[dict] = []
+    edges: dict[str, float] = {}
+    src = f"tv:{tv_id}"
+
+    def consume(block: dict, weight_base: float) -> None:
+        for row in (block.get("results") or [])[:15]:
+            oid = int(row.get("id") or 0)
+            if not oid or oid == tv_id:
+                continue
+            key = f"tv:{oid}"
+            vote_count = float(row.get("vote_count") or 1)
+            w = weight_base * (1.0 + min(3.0, vote_count / 400.0))
+            edges[key] = edges.get(key, 0.0) + w
+            if len(related) < 12:
+                related.append({"id": oid, "rel": "RECOMMENDATION"})
+
+    consume(detail.get("recommendations") or {}, 8.0)
+    consume(detail.get("similar") or {}, 5.0)
+
+    item = pack_tv_item(
+        tv_id=tv_id,
+        title=detail.get("name") or detail.get("original_name") or f"TV {tv_id}",
+        synopsis=synopsis,
+        genres=genres,
+        image=f"{TMDB_IMG}/w500{poster}" if poster else "",
+        banner=f"{TMDB_IMG}/w780{backdrop}" if backdrop else "",
+        score=vote,
+        popularity=pop,
+        year=year,
+        episodes=int(detail.get("number_of_episodes") or 0),
+        network=network,
+        status=detail.get("status") or "",
+        related=related,
+    )
+    return item, edges
+
+
+def sync_tmdb(api_key: str, max_titles: int) -> tuple[list[dict], dict[str, dict[str, float]]]:
+    ids = tmdb_collect_ids(api_key, max_titles)
+    items: list[dict] = []
+    collab: dict[str, dict[str, float]] = defaultdict(dict)
+    for i, tv_id in enumerate(ids, start=1):
+        print(f"TMDB details {i}/{len(ids)} id={tv_id}…", flush=True)
+        try:
+            item, edges = tmdb_pack_show(api_key, tv_id)
+        except Exception as exc:
+            print(f"  skip {tv_id}: {exc}", flush=True)
+            time.sleep(0.4)
+            continue
+        items.append(item)
+        src = f"tv:{tv_id}"
+        for dst, weight in edges.items():
+            collab[src][dst] = collab[src].get(dst, 0.0) + weight
+            collab[dst][src] = collab[dst].get(src, 0.0) + weight * 0.65
+        time.sleep(0.22)
+    items.sort(key=lambda row: (-row["popularity"], -row["score"], row["title"]))
+    return items, {k: v for k, v in collab.items() if v}
+
+
+# --- TVMaze fallback -----------------------------------------------------------
+
+
+def sync_tvmaze(max_titles: int) -> tuple[list[dict], dict[str, dict[str, float]]]:
+    items: list[dict] = []
+    seen: set[int] = set()
+    page = 0
+    while len(items) < max_titles and page < 12:
+        print(f"TVMaze shows page {page}…", flush=True)
+        try:
+            rows = http_json(f"{TVMAZE}/shows?page={page}")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                break
+            raise
+        if not isinstance(rows, list) or not rows:
+            break
+        for row in rows:
+            if len(items) >= max_titles:
+                break
+            if not isinstance(row, dict):
+                continue
+            if (row.get("language") or "").lower() != "english":
+                continue
+            if (row.get("type") or "") not in ("Scripted", "Animation"):
+                continue
+            genres = list(row.get("genres") or [])
+            if "Anime" in genres:
+                continue
+            tid = int(row.get("id") or 0)
+            if not tid or tid in seen:
+                continue
+            # Prefer TMDB external id when TVMaze exposes it.
+            externals = row.get("externals") or {}
+            tmdb_id = externals.get("themoviedb") or externals.get("tmdb")
+            use_id = int(tmdb_id) if tmdb_id else tid
+            if use_id in seen:
+                continue
+            seen.add(use_id)
+            seen.add(tid)
+            image = ((row.get("image") or {}).get("original") or (row.get("image") or {}).get("medium") or "")
+            network = ((row.get("network") or {}).get("name") if row.get("network") else "") or (
+                (row.get("webChannel") or {}).get("name") if row.get("webChannel") else ""
+            ) or ""
+            year = 0
+            premiered = row.get("premiered") or ""
+            if len(premiered) >= 4 and premiered[:4].isdigit():
+                year = int(premiered[:4])
+            rating = float(((row.get("rating") or {}).get("average")) or 0) * 10.0
+            weight = float(row.get("weight") or 0)
+            items.append(
+                pack_tv_item(
+                    tv_id=use_id,
+                    title=row.get("name") or f"TV {use_id}",
+                    synopsis=row.get("summary") or "",
+                    genres=genres,
+                    image=image,
+                    banner=image,
+                    score=rating,
+                    popularity=weight * 80.0,
+                    year=year,
+                    episodes=0,
+                    network=network,
+                    status=row.get("status") or "",
+                    related=[],
+                )
+            )
+        page += 1
+        time.sleep(0.35)
+
+    # Soft collab from shared network + genres inside the packed set.
+    collab: dict[str, dict[str, float]] = defaultdict(dict)
+    by_network: dict[str, list[dict]] = defaultdict(list)
+    for item in items:
+        net = (item.get("network") or (item.get("studios") or [""])[0] or "").strip()
+        if net:
+            by_network[net].append(item)
+    for net, group in by_network.items():
+        if len(group) < 2:
+            continue
+        for i, a in enumerate(group):
+            ga = set(a.get("genres") or [])
+            for b in group[i + 1 : i + 12]:
+                gb = set(b.get("genres") or [])
+                overlap = len(ga & gb)
+                if overlap <= 0 and net not in ("Netflix", "Amazon", "Hulu"):
+                    # Same niche network still counts lightly.
+                    w = 2.0
+                else:
+                    w = 2.0 + overlap * 2.5
+                ka, kb = f"tv:{a['id']}", f"tv:{b['id']}"
+                collab[ka][kb] = collab[ka].get(kb, 0.0) + w
+                collab[kb][ka] = collab[kb].get(ka, 0.0) + w * 0.65
+                if len(a["related"]) < 12:
+                    a["related"].append({"id": b["id"], "rel": "RECOMMENDATION"})
+                if len(b["related"]) < 12:
+                    b["related"].append({"id": a["id"], "rel": "RECOMMENDATION"})
+
+    items.sort(key=lambda row: (-row["popularity"], -row["score"], row["title"]))
+    return items, {k: v for k, v in collab.items() if v}
+
+
+def compact_collab(collab: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
+    out: dict[str, dict[str, float]] = {}
+    for src, edges in collab.items():
+        ranked = sorted(edges.items(), key=lambda kv: -kv[1])[:24]
+        if ranked:
+            out[src] = {dst: round(w, 2) for dst, w in ranked}
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Sync Western TV for Whisper Taste.")
+    parser.add_argument("--max", type=int, default=520, help="Max TV titles to keep.")
+    parser.add_argument("--out", type=Path, default=ROOT / "media_tv.json")
+    parser.add_argument(
+        "--source",
+        choices=["auto", "tmdb", "tvmaze"],
+        default="auto",
+        help="Catalog source (auto uses TMDB when TMDB_API_KEY is set).",
+    )
+    args = parser.parse_args()
+
+    api_key = (os.environ.get("TMDB_API_KEY") or "").strip()
+    if not api_key:
+        key_file = ROOT / "tmdb_api_key.txt"
+        if key_file.exists():
+            api_key = key_file.read_text(encoding="utf-8").strip()
+    source = args.source
+    if source == "auto":
+        source = "tmdb" if api_key else "tvmaze"
+
+    if source == "tmdb":
+        if not api_key:
+            raise SystemExit("TMDB_API_KEY is required for --source tmdb")
+        print("Source: TMDB", flush=True)
+        items, collab = sync_tmdb(api_key, max(50, args.max))
+        source_label = "TMDB"
+    else:
+        print("Source: TVMaze (set TMDB_API_KEY for TMDB instead)", flush=True)
+        items, collab = sync_tvmaze(max(50, args.max))
+        source_label = "TVMaze"
+
+    compact = compact_collab(collab)
+    payload = {
+        "source": source_label,
+        "kind": "tv",
+        "count": len(items),
+        "synced": datetime.now().isoformat(timespec="seconds"),
+        "items": items,
+        "edges": compact,
+        "pairs": sum(len(v) for v in compact.values()),
+    }
+    args.out.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    print(f"Wrote {len(items)} TV -> {args.out.name} ({payload['pairs']} collab pairs)", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

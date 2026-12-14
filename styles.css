@@ -4769,6 +4769,12 @@ body.home-page {
   opacity: 0.85;
 }
 
+.taste-queue-filters {
+  display: grid;
+  gap: 10px;
+  margin-top: -8px;
+}
+
 .taste-section-head {
   display: flex;
   flex-wrap: wrap;

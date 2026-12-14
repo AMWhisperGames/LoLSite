@@ -234,6 +234,12 @@ def main() -> int:
     parser.add_argument("--per-page", type=int, default=50)
     parser.add_argument("--out-js", type=Path, default=ROOT / "media.js")
     parser.add_argument("--out-json", type=Path, default=ROOT / "media.json")
+    parser.add_argument(
+        "--out-anime-json",
+        type=Path,
+        default=ROOT / "media_anime.json",
+        help="Anime-only snapshot used by sync_media.py merges.",
+    )
     parser.add_argument("--out-collab", type=Path, default=ROOT / "media_collab.js")
     args = parser.parse_args()
 
@@ -245,7 +251,9 @@ def main() -> int:
         "synced": datetime.now().isoformat(timespec="seconds"),
         "items": items,
     }
-    args.out_json.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    raw = json.dumps(payload, separators=(",", ":"))
+    args.out_json.write_text(raw, encoding="utf-8")
+    args.out_anime_json.write_text(raw, encoding="utf-8")
     write_js(args.out_js, "RIFT_MEDIA", payload)
 
     # Keep only top neighbors per source to bound file size.

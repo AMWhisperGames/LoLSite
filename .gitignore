@@ -6,3 +6,5 @@ cache/
 __pycache__/
 .venv/
 _site/
+.env
+tmdb_api_key.txt

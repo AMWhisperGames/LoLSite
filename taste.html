@@ -14,7 +14,7 @@
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Sora:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="styles.css?v=78" />
+    <link rel="stylesheet" href="styles.css?v=79" />
   </head>
   <body class="taste-body">
     <div class="vignette"></div>
@@ -56,7 +56,7 @@
           <div class="taste-hero-copy">
             <h3>Recommended for you</h3>
             <p class="muted" id="taste-empty-hint">
-              Rate titles in Library first. Positives pull recommendations; negatives push them away.
+              Rate anime or TV in Library first. One taste profile drives the whole catalog.
             </p>
           </div>
           <div class="taste-tools">
@@ -70,6 +70,11 @@
             />
           </div>
         </section>
+
+        <div class="taste-queue-filters">
+          <div id="taste-queue-kind-chips" class="chips" role="tablist" aria-label="Kind"></div>
+          <div id="taste-queue-genre-chips" class="chips" role="tablist" aria-label="Genres"></div>
+        </div>
 
         <section class="taste-section">
           <div id="taste-recs" class="taste-grid"></div>
@@ -92,7 +97,7 @@
     <script src="media.js"></script>
     <script src="media_collab.js"></script>
     <script src="taste-auth.js?v=3"></script>
-    <script src="taste.js?v=16"></script>
+    <script src="taste.js?v=22"></script>
     <script>
       bootTaste("queue");
     </script>
