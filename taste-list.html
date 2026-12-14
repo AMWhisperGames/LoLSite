@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Whisper Taste — My list</title>
+    <meta name="description" content="Your rated titles in Whisper Taste." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Sora:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css?v=77" />
+  </head>
+  <body class="taste-body">
+    <div class="vignette"></div>
+
+    <div id="boot" class="boot">
+      <div class="boot-mark">W</div>
+      <h1>Whisper Taste</h1>
+      <p id="boot-status">Loading your list…</p>
+    </div>
+
+    <div id="app" class="app taste-app" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <a class="brand-mark" href="index.html" aria-label="Whisper Draft home">W</a>
+          <div>
+            <strong>Whisper Taste</strong>
+            <nav class="site-nav">
+              <a href="taste-library.html">Library</a>
+              <a href="taste.html">Recommendations</a>
+              <a href="taste-list.html" aria-current="page">My list</a>
+              <a href="taste-watch.html">Watch list</a>
+            </nav>
+          </div>
+        </div>
+
+        <div class="phase-wrap">
+          <p class="phase-kicker">Your taste</p>
+          <h2 class="phase-title done">Rated titles</h2>
+        </div>
+
+        <div class="top-actions">
+          <div id="taste-auth" class="taste-auth"></div>
+          <span id="taste-stats" class="game-label"></span>
+        </div>
+      </header>
+
+      <main class="taste-board">
+        <section id="taste-mal-import" class="taste-import" hidden>
+          <div class="taste-import-copy">
+            <p class="phase-kicker">MyAnimeList</p>
+            <h3>Import your scores</h3>
+            <p class="muted">
+              Paste a public username or list URL, or upload a MAL XML export. Scores map 1–10 as-is;
+              unrated entries are skipped. Existing ratings for matched titles are overwritten.
+            </p>
+          </div>
+          <form id="taste-mal-form" class="taste-import-form">
+            <div class="taste-tools-row">
+              <input
+                id="taste-mal-user"
+                type="text"
+                placeholder="AM_Whisper or myanimelist.net/animelist/…"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="submit" class="taste-auth-btn" id="taste-mal-submit">Import</button>
+            </div>
+            <div class="taste-import-file-row">
+              <label class="taste-import-file">
+                <span>Or upload XML export</span>
+                <input id="taste-mal-file" type="file" accept=".xml,.gz,text/xml,application/xml,application/gzip" />
+              </label>
+              <a
+                class="taste-import-help"
+                href="https://myanimelist.net/panel.php?go=export"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Export from MAL</a
+              >
+            </div>
+            <p id="taste-mal-status" class="muted taste-import-status" aria-live="polite"></p>
+          </form>
+        </section>
+        <div id="taste-list-chips" class="chips" role="tablist" aria-label="List filter"></div>
+        <div id="taste-list" class="taste-grid"></div>
+      </main>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+    <script src="taste-firebase-config.js"></script>
+    <script src="media.js"></script>
+    <script src="media_collab.js"></script>
+    <script src="taste-auth.js?v=3"></script>
+    <script src="taste.js?v=15"></script>
+    <script>
+      bootTaste("list");
+    </script>
+  </body>
+</html>

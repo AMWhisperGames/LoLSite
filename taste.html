@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Whisper Taste — Recommendations</title>
+    <meta
+      name="description"
+      content="Personalized media recommendations from your likes and dislikes."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Sora:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css?v=77" />
+  </head>
+  <body class="taste-body">
+    <div class="vignette"></div>
+
+    <div id="boot" class="boot">
+      <div class="boot-mark">W</div>
+      <h1>Whisper Taste</h1>
+      <p id="boot-status">Loading recommendations…</p>
+    </div>
+
+    <div id="app" class="app taste-app" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <a class="brand-mark" href="index.html" aria-label="Whisper Draft home">W</a>
+          <div>
+            <strong>Whisper Taste</strong>
+            <nav class="site-nav">
+              <a href="taste-library.html">Library</a>
+              <a href="taste.html" aria-current="page">Recommendations</a>
+              <a href="taste-list.html">My list</a>
+              <a href="taste-watch.html">Watch list</a>
+            </nav>
+          </div>
+        </div>
+
+        <div class="phase-wrap">
+          <p class="phase-kicker">Taste engine</p>
+          <h2 class="phase-title done">Watch next</h2>
+        </div>
+
+        <div class="top-actions">
+          <div id="taste-auth" class="taste-auth"></div>
+          <span id="taste-stats" class="game-label"></span>
+        </div>
+      </header>
+
+      <main class="taste-board">
+        <section class="taste-hero-panel">
+          <div class="taste-hero-copy">
+            <h3>Recommended for you</h3>
+            <p class="muted" id="taste-empty-hint">
+              Rate titles in Library first. Positives pull recommendations; negatives push them away.
+            </p>
+          </div>
+          <div class="taste-tools">
+            <label class="taste-search-label" for="taste-search">Filter</label>
+            <input
+              id="taste-search"
+              type="search"
+              placeholder="Search titles…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+        </section>
+
+        <section class="taste-section">
+          <div id="taste-recs" class="taste-grid"></div>
+        </section>
+
+        <section class="taste-section" id="taste-seeds-section">
+          <div class="taste-section-head">
+            <h3>Because you liked</h3>
+            <p class="muted">Seeds from your strongest positives.</p>
+          </div>
+          <div id="taste-seeds" class="taste-grid"></div>
+        </section>
+      </main>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+    <script src="taste-firebase-config.js"></script>
+    <script src="media.js"></script>
+    <script src="media_collab.js"></script>
+    <script src="taste-auth.js?v=3"></script>
+    <script src="taste.js?v=15"></script>
+    <script>
+      bootTaste("queue");
+    </script>
+  </body>
+</html>

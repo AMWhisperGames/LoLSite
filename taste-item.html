@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Whisper Taste — Title</title>
+    <meta name="description" content="Title detail and recommendation reasons." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Sora:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css?v=77" />
+  </head>
+  <body class="taste-body">
+    <div class="vignette"></div>
+
+    <div id="boot" class="boot">
+      <div class="boot-mark">W</div>
+      <h1>Whisper Taste</h1>
+      <p id="boot-status">Loading title…</p>
+    </div>
+
+    <div id="app" class="app taste-app" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <a class="brand-mark" href="index.html" aria-label="Whisper Draft home">W</a>
+          <div>
+            <strong>Whisper Taste</strong>
+            <nav class="site-nav">
+              <a href="taste-library.html">Library</a>
+              <a href="taste.html">Recommendations</a>
+              <a href="taste-list.html">My list</a>
+              <a href="taste-watch.html">Watch list</a>
+            </nav>
+          </div>
+        </div>
+
+        <div class="phase-wrap">
+          <p class="phase-kicker" id="item-kicker">Title</p>
+          <h2 class="phase-title done" id="item-title">…</h2>
+        </div>
+
+        <div class="top-actions">
+          <a class="game-label" href="taste-library.html">Back to library</a>
+        </div>
+      </header>
+
+      <main class="taste-board" id="taste-item-root"></main>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+    <script src="taste-firebase-config.js"></script>
+    <script src="media.js"></script>
+    <script src="media_collab.js"></script>
+    <script src="taste-auth.js?v=3"></script>
+    <script src="taste.js?v=15"></script>
+    <script>
+      bootTaste("item");
+    </script>
+  </body>
+</html>
