@@ -397,6 +397,21 @@ function solveLinearSystem(a, b) {
   return b;
 }
 
+function vectorNorm(vec) {
+  let n = 0;
+  for (let i = 0; i < vec.length; i += 1) n += vec[i] * vec[i];
+  return Math.sqrt(n);
+}
+
+function vectorCosine(a, b) {
+  let dot = 0;
+  for (let i = 0; i < a.length; i += 1) dot += a[i] * b[i];
+  const na = vectorNorm(a);
+  const nb = vectorNorm(b);
+  if (!na || !nb) return 0;
+  return dot / (na * nb);
+}
+
 function fitRatingRegression() {
   const rows = ratedEntries().filter(function (row) {
     return row.item && clampRate(row.rating.score) != null;
@@ -414,9 +429,11 @@ function fitRatingRegression() {
   }
   const xty = new Array(dim);
   for (let i = 0; i < dim; i += 1) xty[i] = 0;
+  const trainX = [];
 
   for (let r = 0; r < rows.length; r += 1) {
     const x = predictFeatureVector(rows[r].item);
+    trainX.push(x);
     const y = clampRate(rows[r].rating.score);
     // intercept feature
     xty[0] += y;
@@ -446,7 +463,7 @@ function fitRatingRegression() {
     sse += err * err;
   }
   const rmse = Math.sqrt(sse / rows.length);
-  return { ready: true, n: rows.length, beta: beta, rmse: rmse };
+  return { ready: true, n: rows.length, beta: beta, rmse: rmse, trainX: trainX };
 }
 
 function predictFromBeta(beta, item) {
@@ -456,16 +473,52 @@ function predictFromBeta(beta, item) {
   return Math.max(0, Math.min(RATE_MAX, y));
 }
 
+function predictionSupport(item, trainX) {
+  if (!trainX || !trainX.length) return 0;
+  const x = predictFeatureVector(item);
+  let best = 0;
+  let sumTop = 0;
+  const sims = [];
+  for (let i = 0; i < trainX.length; i += 1) {
+    const c = vectorCosine(x, trainX[i]);
+    sims.push(c);
+    if (c > best) best = c;
+  }
+  sims.sort(function (a, b) {
+    return b - a;
+  });
+  const k = Math.min(5, sims.length);
+  for (let i = 0; i < k; i += 1) sumTop += sims[i];
+  const meanTop = sumTop / k;
+  return 0.55 * best + 0.45 * meanTop;
+}
+
+function predictionConfidence(model, item) {
+  // Blend sample size, in-sample fit, and feature neighborhood support → 0..100.
+  const nFactor = Math.min(1, Math.log1p(model.n) / Math.log1p(36));
+  const fitFactor = Math.max(0, 1 - model.rmse / 3.2);
+  const support = predictionSupport(item, model.trainX);
+  const raw = 0.38 * nFactor + 0.34 * fitFactor + 0.28 * support;
+  const pct = Math.round(Math.max(0.05, Math.min(0.98, raw)) * 100);
+  let label = "Low";
+  if (pct >= 70) label = "High";
+  else if (pct >= 45) label = "Medium";
+  return { pct: pct, label: label, support: support };
+}
+
 function predictUserRating(item) {
   const model = fitRatingRegression();
   if (!model.ready) return model;
   const pred = predictFromBeta(model.beta, item);
+  const confidence = predictionConfidence(model, item);
   return {
     ready: true,
     n: model.n,
     rmse: model.rmse,
     pred: pred,
     predRounded: Math.round(pred * 10) / 10,
+    confidence: confidence.pct,
+    confidenceLabel: confidence.label,
   };
 }
 
@@ -2170,6 +2223,18 @@ function renderItem() {
       "<span>" +
       predicted.predRounded.toFixed(1) +
       "</span> / 10";
+    const confRow = document.createElement("div");
+    confRow.className = "taste-predict-confidence";
+    confRow.setAttribute("data-level", String(predicted.confidenceLabel || "Low").toLowerCase());
+    const confLabel = document.createElement("span");
+    confLabel.textContent =
+      (predicted.confidenceLabel || "Low") + " confidence · " + predicted.confidence + "%";
+    const confBar = document.createElement("div");
+    confBar.className = "taste-predict-confidence-bar";
+    const confFill = document.createElement("i");
+    confFill.style.width = Math.max(4, Math.min(100, predicted.confidence)) + "%";
+    confBar.append(confFill);
+    confRow.append(confLabel, confBar);
     const sub = document.createElement("p");
     sub.className = "muted taste-predict-meta";
     let metaBits =
@@ -2179,7 +2244,7 @@ function renderItem() {
       predicted.rmse.toFixed(1);
     if (yours) metaBits += " · your rating " + clampRate(yours.score);
     sub.textContent = metaBits;
-    predictBox.append(head, sub);
+    predictBox.append(head, confRow, sub);
   } else {
     const need = (predicted && predicted.need) || PREDICT_MIN_RATINGS;
     const have = (predicted && predicted.n) || 0;

@@ -5474,6 +5474,39 @@ body.home-page {
   font-size: 0.86rem;
 }
 
+.taste-predict-confidence {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 0.9rem;
+}
+
+.taste-predict-confidence-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 70%, transparent);
+  overflow: hidden;
+}
+
+.taste-predict-confidence-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent, #c4a574);
+}
+
+.taste-predict-confidence[data-level="low"] .taste-predict-confidence-bar > i {
+  background: color-mix(in srgb, #b45a4a 75%, var(--accent, #c4a574));
+}
+
+.taste-predict-confidence[data-level="medium"] .taste-predict-confidence-bar > i {
+  background: color-mix(in srgb, #c4a574 80%, #8a7a4a);
+}
+
+.taste-predict-confidence[data-level="high"] .taste-predict-confidence-bar > i {
+  background: color-mix(in srgb, #5d9b6c 70%, var(--accent, #c4a574));
+}
+
 .taste-explain {
   margin-top: 14px;
   padding-top: 12px;
