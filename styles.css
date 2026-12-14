@@ -5448,6 +5448,32 @@ body.home-page {
   object-fit: cover;
 }
 
+.taste-predict {
+  margin: 14px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 86%, var(--accent, #c4a574) 14%);
+}
+
+.taste-predict-score {
+  margin: 0;
+  font-size: 1.05rem;
+  letter-spacing: 0.01em;
+}
+
+.taste-predict-score span {
+  font-family: "Sora", sans-serif;
+  font-weight: 700;
+  font-size: 1.35rem;
+  margin-left: 6px;
+}
+
+.taste-predict-meta {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+}
+
 .taste-explain {
   margin-top: 14px;
   padding-top: 12px;

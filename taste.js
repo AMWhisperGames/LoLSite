@@ -7,6 +7,25 @@ const W_THEME = 0.75;
 const W_VIBE = 1.45;
 const W_POP = 0.35;
 const HARD_AVOID = 2.4;
+const PREDICT_MIN_RATINGS = 5;
+const PREDICT_RIDGE_LAMBDA = 2.5;
+const PREDICT_GENRES = [
+  "Action",
+  "Adventure",
+  "Drama",
+  "Comedy",
+  "Crime",
+  "Mystery",
+  "Fantasy",
+  "Sci-Fi",
+  "Horror",
+  "Thriller",
+  "Romance",
+  "Reality",
+  "Documentary",
+  "War",
+  "Family",
+];
 // Keep in sync with sync_tmdb_tv.py VIBE_NAMES.
 const VIBE_NAMES = {
   Dark: true,
@@ -314,6 +333,140 @@ function dominantSeedMedium() {
   if (anime >= live * 1.25) return "anime";
   if (live >= anime * 1.25) return "live";
   return null;
+}
+
+function predictFeatureNames() {
+  return Object.keys(VIBE_NAMES).concat(["__anime", "__live", "__pop", "__quality"], PREDICT_GENRES);
+}
+
+function predictFeatureVector(item) {
+  const names = predictFeatureNames();
+  const vec = new Array(names.length);
+  for (let i = 0; i < names.length; i += 1) vec[i] = 0;
+  const index = {};
+  for (let i = 0; i < names.length; i += 1) index[names[i]] = i;
+
+  const vibes = vibeVector(item);
+  const vibeKeys = Object.keys(vibes);
+  for (let i = 0; i < vibeKeys.length; i += 1) {
+    const k = vibeKeys[i];
+    if (index[k] != null) vec[index[k]] = vibes[k];
+  }
+
+  if (isAnimeItem(item)) vec[index.__anime] = 1;
+  else vec[index.__live] = 1;
+
+  vec[index.__pop] = Math.min(1.5, Math.log1p(item.popularity || 0) / 12);
+  vec[index.__quality] = Math.max(0, Math.min(1, (item.score || 50) / 100));
+
+  const genres = expandGenres(item.genres || []);
+  for (let i = 0; i < genres.length; i += 1) {
+    if (index[genres[i]] != null) vec[index[genres[i]]] = 1;
+  }
+  return vec;
+}
+
+function solveLinearSystem(a, b) {
+  // Gaussian elimination with partial pivoting. Mutates a and b.
+  const n = b.length;
+  for (let col = 0; col < n; col += 1) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r += 1) {
+      if (Math.abs(a[r][col]) > Math.abs(a[pivot][col])) pivot = r;
+    }
+    if (Math.abs(a[pivot][col]) < 1e-10) return null;
+    if (pivot !== col) {
+      const tmpRow = a[col];
+      a[col] = a[pivot];
+      a[pivot] = tmpRow;
+      const tmpB = b[col];
+      b[col] = b[pivot];
+      b[pivot] = tmpB;
+    }
+    const diag = a[col][col];
+    for (let c = col; c < n; c += 1) a[col][c] /= diag;
+    b[col] /= diag;
+    for (let r = 0; r < n; r += 1) {
+      if (r === col) continue;
+      const factor = a[r][col];
+      if (!factor) continue;
+      for (let c = col; c < n; c += 1) a[r][c] -= factor * a[col][c];
+      b[r] -= factor * b[col];
+    }
+  }
+  return b;
+}
+
+function fitRatingRegression() {
+  const rows = ratedEntries().filter(function (row) {
+    return row.item && clampRate(row.rating.score) != null;
+  });
+  if (rows.length < PREDICT_MIN_RATINGS) {
+    return { ready: false, n: rows.length, need: PREDICT_MIN_RATINGS };
+  }
+
+  const p = predictFeatureNames().length;
+  const dim = p + 1; // intercept
+  const xtx = [];
+  for (let i = 0; i < dim; i += 1) {
+    xtx[i] = [];
+    for (let j = 0; j < dim; j += 1) xtx[i][j] = 0;
+  }
+  const xty = new Array(dim);
+  for (let i = 0; i < dim; i += 1) xty[i] = 0;
+
+  for (let r = 0; r < rows.length; r += 1) {
+    const x = predictFeatureVector(rows[r].item);
+    const y = clampRate(rows[r].rating.score);
+    // intercept feature
+    xty[0] += y;
+    xtx[0][0] += 1;
+    for (let j = 0; j < p; j += 1) {
+      xtx[0][j + 1] += x[j];
+      xtx[j + 1][0] += x[j];
+      xty[j + 1] += x[j] * y;
+      for (let k = 0; k < p; k += 1) {
+        xtx[j + 1][k + 1] += x[j] * x[k];
+      }
+    }
+  }
+
+  // Ridge on non-intercept coefficients.
+  for (let i = 1; i < dim; i += 1) xtx[i][i] += PREDICT_RIDGE_LAMBDA;
+
+  const beta = solveLinearSystem(xtx, xty.slice());
+  if (!beta) {
+    return { ready: false, n: rows.length, need: PREDICT_MIN_RATINGS };
+  }
+
+  let sse = 0;
+  for (let r = 0; r < rows.length; r += 1) {
+    const pred = predictFromBeta(beta, rows[r].item);
+    const err = pred - clampRate(rows[r].rating.score);
+    sse += err * err;
+  }
+  const rmse = Math.sqrt(sse / rows.length);
+  return { ready: true, n: rows.length, beta: beta, rmse: rmse };
+}
+
+function predictFromBeta(beta, item) {
+  const x = predictFeatureVector(item);
+  let y = beta[0];
+  for (let i = 0; i < x.length; i += 1) y += beta[i + 1] * x[i];
+  return Math.max(0, Math.min(RATE_MAX, y));
+}
+
+function predictUserRating(item) {
+  const model = fitRatingRegression();
+  if (!model.ready) return model;
+  const pred = predictFromBeta(model.beta, item);
+  return {
+    ready: true,
+    n: model.n,
+    rmse: model.rmse,
+    pred: pred,
+    predRounded: Math.round(pred * 10) / 10,
+  };
 }
 
 function setRating(key, value) {
@@ -1981,6 +2134,7 @@ function renderItem() {
   document.title = item.title + " — Whisper Taste";
 
   const scored = scoreCandidate(item);
+  const predicted = predictUserRating(item);
   root.innerHTML = "";
   const panel = document.createElement("section");
   panel.className = "taste-detail";
@@ -2003,17 +2157,53 @@ function renderItem() {
     .join(" · ");
   const synopsis = document.createElement("p");
   synopsis.textContent = item.synopsis || "No synopsis.";
-  copy.append(meta, synopsis, ratingButtons(key, renderItem), actionButtons(key, renderItem));
+  copy.append(meta, synopsis);
+
+  const predictBox = document.createElement("div");
+  predictBox.className = "taste-predict";
+  if (predicted && predicted.ready) {
+    const yours = ratingOf(key);
+    const head = document.createElement("p");
+    head.className = "taste-predict-score";
+    head.innerHTML =
+      "<strong>Predicted for you</strong> " +
+      "<span>" +
+      predicted.predRounded.toFixed(1) +
+      "</span> / 10";
+    const sub = document.createElement("p");
+    sub.className = "muted taste-predict-meta";
+    let metaBits =
+      "Ridge model on your " +
+      predicted.n +
+      " ratings · fit RMSE " +
+      predicted.rmse.toFixed(1);
+    if (yours) metaBits += " · your rating " + clampRate(yours.score);
+    sub.textContent = metaBits;
+    predictBox.append(head, sub);
+  } else {
+    const need = (predicted && predicted.need) || PREDICT_MIN_RATINGS;
+    const have = (predicted && predicted.n) || 0;
+    const left = Math.max(0, need - have);
+    const hint = document.createElement("p");
+    hint.className = "muted taste-predict-meta";
+    hint.textContent =
+      "Rate " + left + " more title" + (left === 1 ? "" : "s") + " to unlock a personal rating prediction.";
+    predictBox.append(hint);
+  }
+  copy.append(predictBox);
+
+  copy.append(ratingButtons(key, renderItem), actionButtons(key, renderItem));
   if (scored) {
     const explain = document.createElement("div");
     explain.className = "taste-explain";
     explain.innerHTML =
-      "<p><strong>Score " +
+      "<p><strong>Match " +
       formatScore(scored.score) +
       "</strong> · collab " +
       formatScore(scored.collab) +
       " · themes " +
       formatScore(scored.theme) +
+      (scored.vibe != null ? " · vibe " + formatScore(scored.vibe) : "") +
       "</p>";
     const ul = document.createElement("ul");
     const reasons = (scored.whyPos || []).concat(scored.whyNeg || []);
@@ -2024,8 +2214,11 @@ function renderItem() {
       else if (why.kind === "theme")
         li.textContent =
           "Themes with " + why.seed + (why.themes && why.themes.length ? ": " + why.themes.join(", ") : "");
+      else if (why.kind === "vibe")
+        li.textContent =
+          "Vibe match" + (why.vibes && why.vibes.length ? ": " + why.vibes.join(", ") : "");
       else if (why.kind === "related") li.textContent = "Related to disliked title " + why.seed;
-      else li.textContent = why.seed;
+      else li.textContent = why.seed || "";
       ul.append(li);
     }
     explain.append(ul);
