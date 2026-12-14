@@ -2,10 +2,28 @@ const TASTE_STORAGE = "whisper.taste.v2";
 const TASTE_STORAGE_LEGACY = "whisper.taste.v1";
 const RATE_MAX = 10;
 const RATE_NEUTRAL = 5;
-const W_COLLAB = 1.15;
-const W_THEME = 1;
+const W_COLLAB = 1.2;
+const W_THEME = 0.75;
+const W_VIBE = 1.45;
 const W_POP = 0.35;
 const HARD_AVOID = 2.4;
+// Keep in sync with sync_tmdb_tv.py VIBE_NAMES.
+const VIBE_NAMES = {
+  Dark: true,
+  Psychological: true,
+  Sports: true,
+  SliceOfLife: true,
+  BattleShonen: true,
+  Isekai: true,
+  Romance: true,
+  ComedyForward: true,
+  MysteryThriller: true,
+  PrestigeCrime: true,
+  Wholesome: true,
+  Gore: true,
+  SlowBurn: true,
+  SupernaturalHorror: true,
+};
 const LEGACY_SCORE = {
   loved: 10,
   liked: 8,
@@ -182,6 +200,120 @@ function setAvoided(key, want) {
 // Map 0–10 onto a signed weight: 0 → -2, 5 → 0, 10 → +2.
 function ratingWeight(score) {
   return ((clampRate(score) - RATE_NEUTRAL) / RATE_NEUTRAL) * 2;
+}
+
+// Boost recent + extreme ratings so a few strong seeds beat stale mild likes.
+function seedWeight(rating) {
+  let w = Math.abs(ratingWeight(rating.score));
+  if (!w) return 0;
+  const extreme = Math.abs(clampRate(rating.score) - RATE_NEUTRAL) / RATE_NEUTRAL;
+  w *= 0.75 + extreme * 0.55;
+  const ageMs = Date.now() - (rating.at || 0);
+  const ageDays = ageMs > 0 ? ageMs / 86400000 : 0;
+  const recency = Math.max(0.65, 1.15 - ageDays / 180);
+  return w * recency;
+}
+
+function itemVibes(item) {
+  if (!item) return [];
+  if (item.vibes && item.vibes.length) {
+    return item.vibes.filter(function (n) {
+      return VIBE_NAMES[n];
+    });
+  }
+  const out = [];
+  const tags = item.tags || [];
+  for (let i = 0; i < tags.length; i += 1) {
+    const name = tags[i].n;
+    if (VIBE_NAMES[name]) out.push(name);
+  }
+  return out;
+}
+
+function vibeVector(item) {
+  const bag = {};
+  const vibes = itemVibes(item);
+  for (let i = 0; i < vibes.length; i += 1) bag[vibes[i]] = 1;
+  const tags = item.tags || [];
+  for (let i = 0; i < tags.length; i += 1) {
+    const name = tags[i].n;
+    if (!VIBE_NAMES[name]) continue;
+    const rank = (tags[i].r || 80) / 100;
+    bag[name] = Math.max(bag[name] || 0, rank);
+  }
+  return bag;
+}
+
+function normalizeBag(bag) {
+  let n = 0;
+  const keys = Object.keys(bag);
+  for (let i = 0; i < keys.length; i += 1) n += bag[keys[i]] * bag[keys[i]];
+  if (!n) return bag;
+  const inv = 1 / Math.sqrt(n);
+  for (let i = 0; i < keys.length; i += 1) bag[keys[i]] *= inv;
+  return bag;
+}
+
+function bagDot(a, b) {
+  let dot = 0;
+  const keys = Object.keys(a);
+  for (let i = 0; i < keys.length; i += 1) {
+    if (b[keys[i]]) dot += a[keys[i]] * b[keys[i]];
+  }
+  return dot;
+}
+
+function userVibeProfile() {
+  const pos = {};
+  const neg = {};
+  const rows = ratedEntries();
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row.item) continue;
+    const signed = ratingWeight(row.rating.score);
+    if (!signed) continue;
+    const sw = seedWeight(row.rating);
+    const vec = vibeVector(row.item);
+    const target = signed > 0 ? pos : neg;
+    const keys = Object.keys(vec);
+    for (let k = 0; k < keys.length; k += 1) {
+      target[keys[k]] = (target[keys[k]] || 0) + vec[keys[k]] * sw;
+    }
+  }
+  return { pos: normalizeBag(pos), neg: normalizeBag(neg) };
+}
+
+function vibeOverlapProfile(profileBag, item) {
+  return bagDot(profileBag, vibeVector(item));
+}
+
+function topVibes(item, limit) {
+  return itemVibes(item).slice(0, limit || 2);
+}
+
+function franchiseKey(item) {
+  const title = String((item && item.title) || "")
+    .toLowerCase()
+    .replace(/[:\-–—].*$/, "")
+    .replace(/\b(season|part|series|cour)\s*\d+\b/g, "")
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, 18);
+  return title || mediaKey(item);
+}
+
+function dominantSeedMedium() {
+  let anime = 0;
+  let live = 0;
+  const pos = positives();
+  for (let i = 0; i < pos.length; i += 1) {
+    const w = seedWeight(pos[i].rating);
+    if (isAnimeItem(pos[i].item)) anime += w;
+    else live += w;
+  }
+  if (anime <= 0 && live <= 0) return null;
+  if (anime >= live * 1.25) return "anime";
+  if (live >= anime * 1.25) return "live";
+  return null;
 }
 
 function setRating(key, value) {
@@ -521,14 +653,16 @@ function similarForItem(item, limit) {
   }
   const items = mediaBundle.items || [];
   const themeFloor = isAnimeItem(item) ? 0.28 : 0.22;
+  const srcVibe = vibeVector(item);
   for (let i = 0; i < items.length; i += 1) {
     const other = items[i];
     const dst = mediaKey(other);
     if (dst === key) continue;
+    const vw = bagDot(srcVibe, vibeVector(other));
     const tw = themeOverlap(item, other);
-    if (tw < themeFloor) continue;
+    if (tw < themeFloor && vw < 0.2) continue;
     const pop = Math.log1p(other.popularity || 0) / 14;
-    bag[dst] = (bag[dst] || 0) + tw * 2.8 + pop * 0.25;
+    bag[dst] = (bag[dst] || 0) + tw * 2.2 + vw * 3.4 + pop * 0.15;
   }
   return Object.keys(bag)
     .map(function (dst) {
@@ -623,7 +757,7 @@ function similarCarousel(item) {
   return section;
 }
 
-function scoreCandidate(item) {
+function scoreCandidate(item, vibeProfile) {
   const key = mediaKey(item);
   if (ratingOf(key) || isAvoided(key)) return null;
 
@@ -631,6 +765,7 @@ function scoreCandidate(item) {
   const neg = negatives();
   if (!pos.length && !neg.length) return null;
 
+  const profile = vibeProfile || userVibeProfile();
   let collabPos = 0;
   let collabNeg = 0;
   let themePos = 0;
@@ -639,9 +774,27 @@ function scoreCandidate(item) {
   const whyPos = [];
   const whyNeg = [];
 
+  const vibePos = vibeOverlapProfile(profile.pos, item);
+  const vibeNeg = vibeOverlapProfile(profile.neg, item);
+  const vibeNet = vibePos - vibeNeg * 0.85;
+  if (vibePos >= 0.22) {
+    whyPos.push({
+      kind: "vibe",
+      vibes: topVibes(item, 2),
+      weight: vibePos * 4,
+    });
+  }
+  if (vibeNeg >= 0.28) {
+    whyNeg.push({
+      kind: "vibe",
+      vibes: topVibes(item, 2),
+      weight: vibeNeg * 3,
+    });
+  }
+
   for (let i = 0; i < pos.length; i += 1) {
     const seed = pos[i];
-    const w = ratingWeight(seed.rating.score);
+    const w = seedWeight(seed.rating);
     const cw = collabWeight(seed.key, key);
     if (cw) {
       const part = Math.log1p(cw) * w * 1.45;
@@ -656,20 +809,26 @@ function scoreCandidate(item) {
     const themeFloor =
       isAnimeItem(seed.item) && isAnimeItem(item) ? 0.18 : 0.1;
     if (tw > themeFloor) {
-      const part = tw * w * 3.5;
+      let part = tw * w * 3.5;
+      // Gate genre-only false friends when vibe does not agree.
+      const seedVibe = bagDot(vibeVector(seed.item), vibeVector(item));
+      if (seedVibe < 0.15 && vibePos < 0.18) part *= 0.28;
+      else if (seedVibe < 0.25 && vibePos < 0.25) part *= 0.55;
       themePos += part;
-      whyPos.push({
-        kind: "theme",
-        seed: seed.item.title,
-        themes: sharedThemes(seed.item, item),
-        weight: part,
-      });
+      if (part > 0.08) {
+        whyPos.push({
+          kind: "theme",
+          seed: seed.item.title,
+          themes: sharedThemes(seed.item, item),
+          weight: part,
+        });
+      }
     }
   }
 
   for (let i = 0; i < neg.length; i += 1) {
     const seed = neg[i];
-    const w = Math.abs(ratingWeight(seed.rating.score));
+    const w = seedWeight(seed.rating);
     const cw = collabWeight(seed.key, key);
     if (cw) {
       const part = Math.log1p(cw) * w;
@@ -681,7 +840,9 @@ function scoreCandidate(item) {
     const themeFloorNeg =
       isAnimeItem(seed.item) && isAnimeItem(item) ? 0.2 : 0.12;
     if (tw > themeFloorNeg) {
-      const part = tw * w * 3.5;
+      let part = tw * w * 3.5;
+      const seedVibe = bagDot(vibeVector(seed.item), vibeVector(item));
+      if (seedVibe < 0.15 && vibeNeg < 0.2) part *= 0.35;
       themeNeg += part;
       whyNeg.push({
         kind: "theme",
@@ -700,14 +861,28 @@ function scoreCandidate(item) {
     }
   }
 
+  const collabNet = collabPos - collabNeg;
+  const themeNet = themePos - themeNeg;
+  const signal = Math.max(0, collabNet) + Math.max(0, vibeNet) * 2.2;
+  let popMul = W_POP;
+  // Soft anti-sludge: popularity alone should not surface titles.
+  if (signal < 0.35) popMul *= 0.25;
+  else if (signal < 0.8) popMul *= 0.55;
+
   const pop =
-    W_POP *
+    popMul *
     Math.log1p((item.popularity || 0) / 5000) *
     ((item.score || 50) / 100);
 
+  // Prefer collab OR strong vibe; pure soft-genre + pop rarely survives.
+  if (collabNet < 0.12 && vibeNet < 0.16 && themeNet < 0.55) {
+    return null;
+  }
+
   const score =
-    W_COLLAB * (collabPos - collabNeg) +
-    W_THEME * (themePos - themeNeg) +
+    W_COLLAB * collabNet +
+    W_THEME * themeNet +
+    W_VIBE * vibeNet * 3.2 +
     pop -
     hard * 2.5;
 
@@ -722,19 +897,62 @@ function scoreCandidate(item) {
     item: item,
     key: key,
     score: score,
-    collab: collabPos - collabNeg,
-    theme: themePos - themeNeg,
+    collab: collabNet,
+    theme: themeNet,
+    vibe: vibeNet,
     whyPos: whyPos.slice(0, 3),
     whyNeg: whyNeg.slice(0, 2),
     hard: hard > 0,
   };
 }
 
+function mmrSelect(scored, limit) {
+  const picked = [];
+  const left = scored.slice();
+  const vibeCounts = {};
+  const franchiseSeen = {};
+  const mediumWant = dominantSeedMedium();
+
+  while (picked.length < limit && left.length) {
+    let bestIdx = 0;
+    let bestScore = -Infinity;
+    for (let i = 0; i < left.length; i += 1) {
+      const row = left[i];
+      let s = row.score;
+      const vibes = itemVibes(row.item);
+      for (let v = 0; v < vibes.length; v += 1) {
+        const c = vibeCounts[vibes[v]] || 0;
+        if (c) s -= 0.55 * c;
+      }
+      const fk = franchiseKey(row.item);
+      if (franchiseSeen[fk]) s -= 1.4;
+      if (mediumWant === "anime" && !isAnimeItem(row.item)) {
+        if ((row.collab || 0) < 0.4 && (row.vibe || 0) < 0.28) s -= 0.55;
+      } else if (mediumWant === "live" && isAnimeItem(row.item)) {
+        if ((row.collab || 0) < 0.4 && (row.vibe || 0) < 0.28) s -= 0.55;
+      }
+      if (s > bestScore) {
+        bestScore = s;
+        bestIdx = i;
+      }
+    }
+    const chosen = left.splice(bestIdx, 1)[0];
+    picked.push(chosen);
+    const vibes = itemVibes(chosen.item);
+    for (let v = 0; v < vibes.length; v += 1) {
+      vibeCounts[vibes[v]] = (vibeCounts[vibes[v]] || 0) + 1;
+    }
+    franchiseSeen[franchiseKey(chosen.item)] = true;
+  }
+  return picked;
+}
+
 function recommendations(limit) {
   const items = mediaBundle.items || [];
+  const vibeProfile = userVibeProfile();
   const scored = [];
   for (let i = 0; i < items.length; i += 1) {
-    const row = scoreCandidate(items[i]);
+    const row = scoreCandidate(items[i], vibeProfile);
     if (!row || row.hard) continue;
     if (row.score <= 0.15) continue;
     scored.push(row);
@@ -742,7 +960,8 @@ function recommendations(limit) {
   scored.sort(function (a, b) {
     return b.score - a.score;
   });
-  return scored.slice(0, limit || 24);
+  const pool = scored.slice(0, Math.max((limit || 24) * 4, 48));
+  return mmrSelect(pool, limit || 24);
 }
 
 function formatScore(n) {
@@ -754,7 +973,9 @@ function reasonLine(row) {
   const bits = [];
   for (let i = 0; i < (row.whyPos || []).length; i += 1) {
     const why = row.whyPos[i];
-    if (why.kind === "collab") bits.push(why.seed);
+    if (why.kind === "vibe" && why.vibes && why.vibes.length) {
+      bits.push(why.vibes.slice(0, 2).join(", "));
+    } else if (why.kind === "collab") bits.push(why.seed);
     else if (why.themes && why.themes.length) bits.push(why.themes.slice(0, 2).join(", "));
     else if (why.seed) bits.push(why.seed);
   }

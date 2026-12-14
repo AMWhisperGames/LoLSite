@@ -338,6 +338,175 @@ SUPER_TAG_RULES = [
     ),
 ]
 
+# Compact tone labels used by Taste scoring (must stay in sync with taste.js VIBE_NAMES).
+VIBE_NAMES = (
+    "Dark",
+    "Psychological",
+    "Sports",
+    "SliceOfLife",
+    "BattleShonen",
+    "Isekai",
+    "Romance",
+    "ComedyForward",
+    "MysteryThriller",
+    "PrestigeCrime",
+    "Wholesome",
+    "Gore",
+    "SlowBurn",
+    "SupernaturalHorror",
+)
+
+VIBE_OPPOSE = {
+    "Dark": {"Wholesome", "ComedyForward", "SliceOfLife"},
+    "Wholesome": {"Dark", "Gore", "SupernaturalHorror", "Psychological"},
+    "ComedyForward": {"Dark", "Gore", "PrestigeCrime"},
+    "SliceOfLife": {"Dark", "Gore", "BattleShonen"},
+    "Gore": {"Wholesome", "SliceOfLife", "ComedyForward"},
+    "Sports": {"Isekai", "SupernaturalHorror"},
+    "Isekai": {"Sports", "PrestigeCrime"},
+    "BattleShonen": {"SliceOfLife", "PrestigeCrime"},
+    "PrestigeCrime": {"BattleShonen", "Isekai", "ComedyForward"},
+    "SupernaturalHorror": {"Wholesome", "Sports", "ComedyForward"},
+}
+
+# (name, rank, haystack regex, keyword needles)
+VIBE_RULES: list[tuple[str, int, re.Pattern[str], tuple[str, ...]]] = [
+    (
+        "Dark",
+        94,
+        re.compile(
+            r"\b(dystopia|orphanage|betrayal|revenge|tragedy|grim|bleak|cruel|"
+            r"child abuse|massacre|despair|nihilis|hopeless)\b",
+            re.I,
+        ),
+        ("dystopia", "revenge", "tragedy", "betrayal", "orphanage", "child abuse"),
+    ),
+    (
+        "Psychological",
+        93,
+        re.compile(
+            r"\b(psychological|mind games|serial killer|manipulat|gaslight|"
+            r"unreliable narrator|identity crisis|paranoia)\b",
+            re.I,
+        ),
+        ("psychological", "serial killer", "psychology", "mind games"),
+    ),
+    (
+        "Sports",
+        95,
+        re.compile(
+            r"\b(soccer|football|basketball|volleyball|baseball|tennis|sports?|"
+            r"tournament|athlete|boxing|swimming)\b",
+            re.I,
+        ),
+        ("sports", "soccer", "football (soccer)", "basketball", "volleyball", "tournament"),
+    ),
+    (
+        "SliceOfLife",
+        92,
+        re.compile(
+            r"\b(slice of life|everyday life|school life|coming of age|"
+            r"quiet life|daily life)\b",
+            re.I,
+        ),
+        ("slice of life", "school life", "coming of age", "iyashikei"),
+    ),
+    (
+        "BattleShonen",
+        91,
+        re.compile(
+            r"\b(shonen|shounen|nen\b|devil fruit|hashira|cursed energy|"
+            r"pirate|ninja|soul reaper|tournament arc|power.?up)\b",
+            re.I,
+        ),
+        ("shonen", "shounen", "battle", "fighting"),
+    ),
+    (
+        "Isekai",
+        94,
+        re.compile(
+            r"\b(isekai|another world|transmigrat|reincarnat|trapped in|"
+            r"summoned to|other world|parallel world)\b",
+            re.I,
+        ),
+        ("isekai", "reincarnation", "parallel world", "another world"),
+    ),
+    (
+        "Romance",
+        90,
+        re.compile(
+            r"\b(romance|love triangle|falling in love|dating|romantic couple)\b",
+            re.I,
+        ),
+        ("romance", "love triangle", "dating"),
+    ),
+    (
+        "ComedyForward",
+        90,
+        re.compile(
+            r"\b(?<!dark\s)(comedy|parody|satire|slapstick|hilarious|sitcom)\b",
+            re.I,
+        ),
+        ("parody", "satire", "sitcom", "slapstick"),
+    ),
+    (
+        "MysteryThriller",
+        92,
+        re.compile(
+            r"\b(mystery|thriller|whodunit|detective|investigation|conspiracy|"
+            r"cold case)\b",
+            re.I,
+        ),
+        ("mystery", "thriller", "detective", "investigation", "conspiracy"),
+    ),
+    (
+        "PrestigeCrime",
+        93,
+        re.compile(
+            r"\b(cartel|drug empire|mob|mafia|heist|crime family|organized crime|"
+            r"criminal underworld)\b",
+            re.I,
+        ),
+        ("drug dealer", "mafia", "cartel", "heist", "organized crime", "crime"),
+    ),
+    (
+        "Wholesome",
+        91,
+        re.compile(
+            r"\b(wholesome|heartwarming|found family|feel.?good|healing|"
+            r"comforting|iyashikei)\b",
+            re.I,
+        ),
+        ("found family", "heartwarming", "healing", "iyashikei", "wholesome"),
+    ),
+    (
+        "Gore",
+        92,
+        re.compile(r"\b(gore|gory|body horror|graphic violence|bloodbath|visceral)\b", re.I),
+        ("gore", "body horror"),
+    ),
+    (
+        "SlowBurn",
+        88,
+        re.compile(
+            r"\b(slow burn|deliberate pace|character study|atmospheric|"
+            r"meditat|slow.?paced)\b",
+            re.I,
+        ),
+        ("slow burn", "character study"),
+    ),
+    (
+        "SupernaturalHorror",
+        93,
+        re.compile(
+            r"\b(horror|haunted house|exorcism|possession|ghost story|"
+            r"body horror|cosmic horror)\b",
+            re.I,
+        ),
+        ("horror", "haunted", "exorcism", "possession", "body horror"),
+    ),
+]
+
 
 def http_json(url: str, headers: dict | None = None) -> dict | list:
     req = urllib.request.Request(
@@ -478,6 +647,104 @@ def keyword_tags(keywords: list[str] | None) -> list[dict]:
     return tags
 
 
+def vibe_tags(
+    title: str,
+    synopsis: str,
+    genres: list[str],
+    keywords: list[str] | None = None,
+) -> list[dict]:
+    """Map title/synopsis/keywords into a compact shared tone space."""
+    kw = [str(k).lower() for k in (keywords or []) if k]
+    # Keywords are often appended after a newline in stored synopsis.
+    hay = f"{title}\n{synopsis}\n{' '.join(genres)}\n{' '.join(kw)}"
+    genres_l = {g.lower() for g in genres}
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(name: str, rank: int) -> None:
+        if name in seen:
+            return
+        seen.add(name)
+        out.append({"n": name, "r": rank})
+
+    hay_l = hay.lower()
+    for name, rank, pattern, needles in VIBE_RULES:
+        hit = bool(pattern.search(hay))
+        if not hit:
+            for needle in needles:
+                if needle in kw:
+                    hit = True
+                    break
+                # Whole-word / phrase match only (avoid bromance→romance).
+                if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", hay_l):
+                    hit = True
+                    break
+        if hit:
+            add(name, rank)
+
+    # Genre / medium helpers when regex is quiet.
+    if "Horror" in genres and "SupernaturalHorror" not in seen:
+        add("SupernaturalHorror", 86)
+    if "Romance" in genres and "Romance" not in seen:
+        add("Romance", 84)
+    if (
+        "Comedy" in genres
+        and "ComedyForward" not in seen
+        and "Dark" not in seen
+        and "PrestigeCrime" not in seen
+        and "Psychological" not in seen
+    ):
+        add("ComedyForward", 82)
+    if "Crime" in genres and ("Mystery" in genres or "Drama" in genres):
+        if "PrestigeCrime" not in seen and "MysteryThriller" not in seen:
+            add("PrestigeCrime", 84)
+    if "Anime" in genres_l or "animation" in genres_l:
+        if re.search(r"\b(soccer|football|volleyball|basketball|sports?)\b", hay, re.I):
+            add("Sports", 95)
+
+    # Dark / dystopian titles are not SliceOfLife or Wholesome.
+    if "Dark" in seen:
+        out = [t for t in out if t["n"] not in ("SliceOfLife", "Wholesome")]
+        seen = {t["n"] for t in out}
+    if "Gore" in seen and "Wholesome" in seen:
+        out = [t for t in out if t["n"] != "Wholesome"]
+
+    out.sort(key=lambda t: -t["r"])
+    return out[:8]
+
+
+def item_vibe_set(item: dict) -> set[str]:
+    vibes = item.get("vibes")
+    if isinstance(vibes, list) and vibes:
+        return {str(v) for v in vibes if v}
+    names = set(VIBE_NAMES)
+    out: set[str] = set()
+    for tag in item.get("tags") or []:
+        name = tag.get("n") if isinstance(tag, dict) else None
+        if name in names:
+            out.add(str(name))
+    return out
+
+
+def vibe_edge_multiplier(src_vibes: set[str], dst_vibes: set[str]) -> float:
+    """Downweight TMDB neighbors that clash on tone."""
+    if not src_vibes or not dst_vibes:
+        return 1.0
+    shared = src_vibes & dst_vibes
+    if shared:
+        return 1.0
+    opposed = False
+    for v in src_vibes:
+        opp = VIBE_OPPOSE.get(v) or set()
+        if dst_vibes & opp:
+            opposed = True
+            break
+    if opposed:
+        return 0.12
+    # Both have vibes but no overlap — weak co-watch glue.
+    return 0.38
+
+
 def pack_tv_item(
     *,
     tv_id: int,
@@ -501,15 +768,20 @@ def pack_tv_item(
     genres_n = normalize_genres(genres)
     if anime and "Anime" not in genres_n:
         genres_n = ["Anime"] + genres_n
-    tags = super_tags(title, synopsis, genres_n)
-    # Prefer distinctive keywords; keep super-tags first.
+    vibes = vibe_tags(title, synopsis, genres_n, keywords)
+    tags = list(vibes)
     have = {t["n"].lower() for t in tags}
+    for st in super_tags(title, synopsis, genres_n):
+        if st["n"].lower() in have:
+            continue
+        tags.append(st)
+        have.add(st["n"].lower())
     for kt in keyword_tags(keywords):
         if kt["n"].lower() in have:
             continue
         tags.append(kt)
         have.add(kt["n"].lower())
-    tags = tags[:12]
+    tags = tags[:14]
     studios = [network] if network else []
     packed = {
         "id": int(tv_id),
@@ -522,6 +794,7 @@ def pack_tv_item(
         "banner": banner or "",
         "synopsis": clean_text(synopsis)[:600],
         "genres": genres_n,
+        "vibes": [t["n"] for t in vibes],
         "tags": tags,
         "score": int(round(score)) if score else 0,
         "popularity": int(round(popularity)) if popularity else 0,
@@ -681,7 +954,9 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
     return merged
 
 
-def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
+def tmdb_pack_show(
+    api_key: str, tv_id: int
+) -> tuple[dict, dict[str, float], set[str]]:
     detail = tmdb_get(
         f"/tv/{tv_id}",
         api_key,
@@ -712,9 +987,10 @@ def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
 
     related: list[dict] = []
     edges: dict[str, float] = {}
-    src = f"tv:{tv_id}"
+    from_rec: set[str] = set()
+    from_sim: set[str] = set()
 
-    def consume(block: dict, weight_base: float) -> None:
+    def consume(block: dict, weight_base: float, bucket: set[str]) -> None:
         for row in (block.get("results") or [])[:15]:
             oid = int(row.get("id") or 0)
             if not oid or oid == tv_id:
@@ -723,11 +999,14 @@ def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
             vote_count = float(row.get("vote_count") or 1)
             w = weight_base * (1.0 + min(3.0, vote_count / 400.0))
             edges[key] = edges.get(key, 0.0) + w
+            bucket.add(key)
             if len(related) < 12:
                 related.append({"id": oid, "rel": "RECOMMENDATION"})
 
-    consume(detail.get("recommendations") or {}, 8.0)
-    consume(detail.get("similar") or {}, 5.0)
+    # Prefer true recommendations over "similar" co-watch glue.
+    consume(detail.get("recommendations") or {}, 9.0, from_rec)
+    consume(detail.get("similar") or {}, 4.0, from_sim)
+    similar_only = from_sim - from_rec
 
     origin = list(detail.get("origin_country") or [])
     original_language = str(detail.get("original_language") or "")
@@ -756,23 +1035,31 @@ def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
         original_language=original_language,
         keywords=keywords,
     )
-    return item, edges
+    return item, edges, similar_only
 
 
 def prune_collab_to_catalog(
     items: list[dict],
     collab: dict[str, dict[str, float]],
+    similar_only: dict[str, set[str]] | None = None,
 ) -> dict[str, dict[str, float]]:
-    """Keep only in-catalog edges and soften noisy anime↔live links."""
+    """Keep only in-catalog edges; soften anime↔live and vibe-clashing links."""
     catalog = {f"tv:{it['id']}" for it in items}
-    anime_keys = {f"tv:{it['id']}" for it in items if it.get("anime")}
+    by_key = {f"tv:{it['id']}": it for it in items}
+    anime_keys = {k for k, it in by_key.items() if it.get("anime")}
+    vibe_cache = {k: item_vibe_set(it) for k, it in by_key.items()}
+    sim_map = similar_only or {}
     pruned: dict[str, dict[str, float]] = defaultdict(dict)
     dropped = 0
     cross_softened = 0
+    vibe_softened = 0
+    similar_dropped = 0
     for src, edges in collab.items():
         if src not in catalog:
             continue
         src_anime = src in anime_keys
+        src_vibes = vibe_cache.get(src) or set()
+        src_sim = sim_map.get(src) or set()
         for dst, weight in edges.items():
             if dst not in catalog or dst == src:
                 dropped += 1
@@ -783,6 +1070,15 @@ def prune_collab_to_catalog(
             if src_anime != dst_anime:
                 w *= 0.28
                 cross_softened += 1
+            dst_vibes = vibe_cache.get(dst) or set()
+            vibe_m = vibe_edge_multiplier(src_vibes, dst_vibes)
+            if vibe_m < 1.0:
+                w *= vibe_m
+                vibe_softened += 1
+            # Drop weak similar-only neighbors that already fail vibe agreement.
+            if dst in src_sim and vibe_m < 0.5:
+                similar_dropped += 1
+                continue
             if w <= 0.05:
                 continue
             pruned[src][dst] = pruned[src].get(dst, 0.0) + w
@@ -799,33 +1095,66 @@ def prune_collab_to_catalog(
                 keep.append(rel)
         item["related"] = keep[:12]
     print(
-        f"Pruned collab: dropped {dropped} off-catalog edges, "
-        f"softened {cross_softened} anime↔live links",
+        f"Pruned collab: dropped {dropped} off-catalog, "
+        f"softened {cross_softened} anime↔live + {vibe_softened} vibe-clash, "
+        f"dropped {similar_dropped} similar-only clashes",
         flush=True,
     )
     return {k: v for k, v in pruned.items() if v}
+
+
+def retag_item_vibes(item: dict) -> dict:
+    """Recompute vibes/tags for an existing packed item (no TMDB fetch)."""
+    row = dict(item)
+    genres = list(row.get("genres") or [])
+    synopsis = row.get("synopsis") or ""
+    title = row.get("title") or ""
+    keywords: list[str] = []
+    if "\n" in synopsis:
+        tail = synopsis.rsplit("\n", 1)[-1]
+        if "," in tail and len(tail) < 280:
+            keywords = [p.strip() for p in tail.split(",") if p.strip()]
+    vibes = vibe_tags(title, synopsis, genres, keywords)
+    have = {t["n"].lower() for t in vibes}
+    tags = list(vibes)
+    for old in row.get("tags") or []:
+        if not isinstance(old, dict) or not old.get("n"):
+            continue
+        name = str(old["n"])
+        if name in VIBE_NAMES:
+            continue
+        if name.lower() in have:
+            continue
+        tags.append({"n": name, "r": int(old.get("r") or 70)})
+        have.add(name.lower())
+    row["vibes"] = [t["n"] for t in vibes]
+    row["tags"] = tags[:14]
+    return row
 
 
 def sync_tmdb(api_key: str, max_titles: int) -> tuple[list[dict], dict[str, dict[str, float]]]:
     ids = tmdb_collect_ids(api_key, max_titles)
     items: list[dict] = []
     collab: dict[str, dict[str, float]] = defaultdict(dict)
+    similar_only: dict[str, set[str]] = defaultdict(set)
     for i, tv_id in enumerate(ids, start=1):
         print(f"TMDB details {i}/{len(ids)} id={tv_id}…", flush=True)
         try:
-            item, edges = tmdb_pack_show(api_key, tv_id)
+            item, edges, sim_only = tmdb_pack_show(api_key, tv_id)
         except Exception as exc:
             print(f"  skip {tv_id}: {exc}", flush=True)
             time.sleep(0.4)
             continue
         items.append(item)
         src = f"tv:{tv_id}"
+        if sim_only:
+            similar_only[src] |= set(sim_only)
         for dst, weight in edges.items():
             collab[src][dst] = collab[src].get(dst, 0.0) + weight
             collab[dst][src] = collab[dst].get(src, 0.0) + weight * 0.65
         time.sleep(0.22)
     items.sort(key=lambda row: (-row["popularity"], -row["score"], row["title"]))
-    return items, prune_collab_to_catalog(items, collab)
+    return items, prune_collab_to_catalog(items, collab, similar_only)
 
 
 # --- TVMaze fallback -----------------------------------------------------------
