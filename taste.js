@@ -3,7 +3,7 @@ const TASTE_STORAGE_LEGACY = "whisper.taste.v1";
 const RATE_MAX = 10;
 const RATE_NEUTRAL = 5;
 const W_COLLAB = 1.2;
-const W_THEME = 0.75;
+const W_THEME = 1.05;
 const W_VIBE = 1.45;
 const W_POP = 0.35;
 const HARD_AVOID = 2.4;
@@ -20,7 +20,9 @@ const PREDICT_GENRES = [
   "Sci-Fi",
   "Horror",
   "Thriller",
+  "Psychological",
   "Romance",
+  "Sports",
   "Reality",
   "Documentary",
   "War",
@@ -728,8 +730,32 @@ const GENRE_ALIASES = {
 const BRIDGE_TAGS = {
   Superhero: 1.15,
   Supernatural: 1.15,
-  Psychological: 1.1,
+  Psychological: 1.35,
   Procedural: 1.05,
+};
+
+// Taste-defining keywords get extra pull in theme overlap.
+const THEME_TAG_BOOST = {
+  Thriller: 1.55,
+  Horror: 1.55,
+  Psychological: 1.6,
+  Suspense: 1.45,
+  Mystery: 1.25,
+  Dystopia: 1.35,
+  Survival: 1.3,
+  Revenge: 1.25,
+  Murder: 1.2,
+  "Serial Killer": 1.5,
+  "Dark Fantasy": 1.3,
+  "Mind Games": 1.45,
+  Paranoia: 1.35,
+  Conspiracy: 1.3,
+  Occult: 1.25,
+  Angst: 1.15,
+  Tragedy: 1.2,
+  "Coming Of Age": 1.1,
+  Isekai: 1.35,
+  Sports: 1.4,
 };
 
 // Common TMDB genres glue almost every anime together; keep them quiet.
@@ -742,11 +768,13 @@ const GENRE_WEIGHT = {
   Comedy: 0.5,
   Fantasy: 0.55,
   "Sci-Fi": 0.55,
-  Mystery: 0.85,
-  Crime: 0.9,
-  Horror: 0.95,
-  Thriller: 0.9,
+  Mystery: 0.95,
+  Crime: 0.95,
+  Horror: 1.15,
+  Thriller: 1.15,
+  Psychological: 1.2,
   Romance: 0.8,
+  Sports: 1.1,
   Family: 0.55,
   Kids: 0.45,
   Reality: 0.85,
@@ -780,10 +808,13 @@ function featureSet(item) {
   const tags = item.tags || [];
   for (let i = 0; i < tags.length; i += 1) {
     const name = tags[i].n;
-    let weight = Math.min(1.35, (tags[i].r || 50) / 100 + 0.15);
+    const rank = tags[i].r || 50;
+    let weight = Math.min(1.55, rank / 100 + 0.2);
     if (BRIDGE_TAGS[name]) weight *= BRIDGE_TAGS[name];
-    // Keyword tags are more specific than genres — let them lead.
-    if (!BRIDGE_TAGS[name] && (tags[i].r || 0) >= 70) weight *= 1.2;
+    if (THEME_TAG_BOOST[name]) weight *= THEME_TAG_BOOST[name];
+    // High-rank thematic keywords should dominate soft genres.
+    if (rank >= 88) weight *= 1.35;
+    else if (rank >= 78) weight *= 1.15;
     bag["t:" + name] = Math.max(bag["t:" + name] || 0, weight);
   }
   const studios = item.companies && item.companies.length ? item.companies : item.studios || [];

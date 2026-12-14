@@ -617,18 +617,98 @@ KEYWORD_SKIP = {
     "fantasy",
     "science fiction",
     "sci-fi",
-    "mystery",
-    "thriller",
-    "horror",
     "romance",
     "family",
     "kids",
     "adult animation",
+    "shounen",
+    "seinen",
+    "shoujo",
+}
+
+# High-signal taste keywords — keep first and rank hotter than plot nouns.
+KEYWORD_THEME_RANK = {
+    "psychological": 96,
+    "psychological thriller": 96,
+    "psychological horror": 96,
+    "thriller": 95,
+    "suspense": 94,
+    "horror": 95,
+    "body horror": 95,
+    "cosmic horror": 94,
+    "supernatural horror": 94,
+    "mystery": 90,
+    "whodunit": 91,
+    "serial killer": 94,
+    "crime": 88,
+    "noir": 90,
+    "dystopia": 92,
+    "post-apocalyptic": 91,
+    "survival": 90,
+    "revenge": 89,
+    "tragedy": 88,
+    "dark fantasy": 91,
+    "angst": 87,
+    "mind games": 93,
+    "gaslighting": 92,
+    "paranoia": 91,
+    "coming of age": 84,
+    "found family": 86,
+    "slow burn": 88,
+    "time travel": 87,
+    "isekai": 93,
+    "sports": 94,
+    "school life": 82,
+    "slice of life": 86,
+    "romance": 85,
+    "political": 86,
+    "war": 88,
+    "espionage": 89,
+    "heist": 88,
+    "occult": 90,
+    "demon": 86,
+    "vampire": 87,
+    "zombie": 86,
+    "ghost": 85,
+    "murder": 88,
+    "kidnapping": 87,
+    "conspiracy": 89,
+}
+
+# Promote strong keywords into visible genres for filtering / display.
+KEYWORD_TO_GENRE = {
+    "thriller": "Thriller",
+    "psychological thriller": "Thriller",
+    "suspense": "Thriller",
+    "horror": "Horror",
+    "body horror": "Horror",
+    "cosmic horror": "Horror",
+    "supernatural horror": "Horror",
+    "psychological horror": "Horror",
+    "psychological": "Psychological",
+    "mystery": "Mystery",
+    "whodunit": "Mystery",
+    "crime": "Crime",
+    "noir": "Crime",
+    "romance": "Romance",
+    "war": "War",
+    "sports": "Sports",
 }
 
 
+def keyword_display_name(raw: str) -> str:
+    name = (raw or "").strip()
+    if not name:
+        return ""
+    if name.islower() or name.isupper():
+        return name.title()
+    return name
+
+
 def keyword_tags(keywords: list[str] | None) -> list[dict]:
-    tags: list[dict] = []
+    """Prefer thematic keywords (thriller/psych/horror) over plot nouns."""
+    theme: list[dict] = []
+    plot: list[dict] = []
     seen: set[str] = set()
     for raw in keywords or []:
         name = (raw or "").strip()
@@ -640,11 +720,30 @@ def keyword_tags(keywords: list[str] | None) -> list[dict]:
         if len(name) > 40:
             continue
         seen.add(key)
-        # Distinctive keywords beat generic genre glue in theme scoring.
-        tags.append({"n": name.title() if name.islower() else name, "r": 78})
-        if len(tags) >= 10:
-            break
-    return tags
+        display = keyword_display_name(name)
+        if key in KEYWORD_THEME_RANK:
+            theme.append({"n": display, "r": KEYWORD_THEME_RANK[key]})
+        else:
+            plot.append({"n": display, "r": 72})
+    theme.sort(key=lambda t: -t["r"])
+    # Theme keywords first, then a few plot nouns for flavor.
+    out = theme[:10] + plot[:4]
+    return out[:12]
+
+
+def genres_from_keywords(genres: list[str], keywords: list[str] | None) -> list[str]:
+    """Lift thriller/horror/psych keywords into the genre list."""
+    out = list(genres)
+    have = {g.lower() for g in out}
+    for raw in keywords or []:
+        mapped = KEYWORD_TO_GENRE.get((raw or "").strip().lower())
+        if not mapped:
+            continue
+        if mapped.lower() in have:
+            continue
+        out.append(mapped)
+        have.add(mapped.lower())
+    return out
 
 
 def vibe_tags(
@@ -873,22 +972,31 @@ def pack_tv_item(
     seasons: int = 0,
 ) -> dict:
     genres_n = normalize_genres(genres)
+    genres_n = genres_from_keywords(genres_n, keywords)
     if anime and "Anime" not in genres_n:
         genres_n = ["Anime"] + genres_n
     vibes = vibe_tags(title, synopsis, genres_n, keywords)
+    # Theme keywords carry the taste signal — keep them ahead of plot nouns.
+    theme_kw = keyword_tags(keywords)
     tags = list(vibes)
     have = {t["n"].lower() for t in tags}
+    for kt in theme_kw:
+        key = kt["n"].lower()
+        if key in have:
+            # Upgrade rank if keyword is stronger than an existing vibe/super tag.
+            for i, existing in enumerate(tags):
+                if existing["n"].lower() == key and kt["r"] > existing.get("r", 0):
+                    tags[i] = {"n": existing["n"], "r": kt["r"]}
+            continue
+        tags.append(kt)
+        have.add(key)
     for st in super_tags(title, synopsis, genres_n):
         if st["n"].lower() in have:
             continue
         tags.append(st)
         have.add(st["n"].lower())
-    for kt in keyword_tags(keywords):
-        if kt["n"].lower() in have:
-            continue
-        tags.append(kt)
-        have.add(kt["n"].lower())
-    tags = tags[:14]
+    tags.sort(key=lambda t: -t.get("r", 0))
+    tags = tags[:16]
     company_list = [c for c in (companies or []) if c][:6]
     studios = company_list[:] if company_list else ([network] if network else [])
     last_year = 0
@@ -941,6 +1049,8 @@ def pack_tv_item(
         packed["review_count"] = int(review_count)
     if review_score:
         packed["review_score"] = float(review_score)
+    if keywords:
+        packed["keywords"] = [str(k).strip() for k in keywords if k][:30]
     return packed
 
 
@@ -1138,7 +1248,8 @@ def tmdb_pack_show(
             keywords.append(row["name"])
     synopsis = detail.get("overview") or ""
     if keywords:
-        synopsis = synopsis + "\n" + ", ".join(keywords[:12])
+        # Keep a long keyword tail so theme words (thriller/psych) survive packaging.
+        synopsis = synopsis + "\n" + ", ".join(keywords[:30])
 
     related: list[dict] = []
     edges: dict[str, float] = {}
@@ -1269,32 +1380,51 @@ def prune_collab_to_catalog(
     return {k: v for k, v in pruned.items() if v}
 
 
-def retag_item_vibes(item: dict) -> dict:
-    """Recompute vibes/tags for an existing packed item (no TMDB fetch)."""
+def retag_item_vibes(item: dict, keywords: list[str] | None = None) -> dict:
+    """Recompute vibes/tags/genres from keywords (no full TMDB details fetch)."""
     row = dict(item)
-    genres = list(row.get("genres") or [])
     synopsis = row.get("synopsis") or ""
     title = row.get("title") or ""
-    keywords: list[str] = []
-    if "\n" in synopsis:
+    if keywords is None:
+        keywords = list(row.get("keywords") or [])
+    if not keywords and "\n" in synopsis:
         tail = synopsis.rsplit("\n", 1)[-1]
-        if "," in tail and len(tail) < 280:
+        if "," in tail and len(tail) < 420:
             keywords = [p.strip() for p in tail.split(",") if p.strip()]
-    vibes = vibe_tags(title, synopsis, genres, keywords)
-    have = {t["n"].lower() for t in vibes}
+    # Drop previously lifted keyword-genres so we can re-apply cleanly.
+    lifted = {"Thriller", "Horror", "Psychological", "Sports"}
+    base_genres = [g for g in (row.get("genres") or []) if g not in lifted]
+    genres_n = normalize_genres(base_genres)
+    genres_n = genres_from_keywords(genres_n, keywords)
+    if row.get("anime") and "Anime" not in genres_n:
+        genres_n = ["Anime"] + [g for g in genres_n if g != "Anime"]
+    vibes = vibe_tags(title, synopsis, genres_n, keywords)
+    theme_kw = keyword_tags(keywords)
     tags = list(vibes)
-    for old in row.get("tags") or []:
-        if not isinstance(old, dict) or not old.get("n"):
+    have = {t["n"].lower() for t in tags}
+    for kt in theme_kw:
+        key = kt["n"].lower()
+        if key in have:
+            for i, existing in enumerate(tags):
+                if existing["n"].lower() == key and kt["r"] > existing.get("r", 0):
+                    tags[i] = {"n": existing["n"], "r": kt["r"]}
             continue
-        name = str(old["n"])
-        if name in VIBE_NAMES:
+        tags.append(kt)
+        have.add(key)
+    for st in super_tags(title, synopsis, genres_n):
+        if st["n"].lower() in have:
             continue
-        if name.lower() in have:
-            continue
-        tags.append({"n": name, "r": int(old.get("r") or 70)})
-        have.add(name.lower())
+        tags.append(st)
+        have.add(st["n"].lower())
+    tags.sort(key=lambda t: -t.get("r", 0))
+    row["genres"] = genres_n
     row["vibes"] = [t["n"] for t in vibes]
-    row["tags"] = tags[:14]
+    row["tags"] = tags[:16]
+    if keywords:
+        row["keywords"] = [str(k).strip() for k in keywords if k][:30]
+        # Refresh synopsis keyword tail so the UI shows theme words too.
+        overview = synopsis.split("\n", 1)[0]
+        row["synopsis"] = (overview + "\n" + ", ".join(row["keywords"]))[:600]
     return row
 
 
