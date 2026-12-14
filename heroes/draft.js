@@ -1111,11 +1111,33 @@
     if (blue == null || red == null) {
       els.win.textContent = "Add picks on both sides for a win estimate";
       els.win.className = "game-label";
+      els.win.removeAttribute("title");
       return;
     }
-    const diff = (blue - red) / 5;
+    let diff = (blue - red) / 5;
+    let styleNote = "";
+    let styleTitle = "";
+    const api = window.HotsCompStyles;
+    if (api && api.predictFeature) {
+      const blueNames = state.blue.picks.filter(Boolean);
+      const redNames = state.red.picks.filter(Boolean);
+      if (blueNames.length === 5 && redNames.length === 5) {
+        const style = api.predictFeature(blueNames, redNames);
+        diff += style.elo || 0;
+        styleNote = " · " + style.blue.label + " vs " + style.red.label;
+        styleTitle = style.note || "";
+      }
+    }
     const blueWin = 1 / (1 + Math.exp(-diff / 400));
-    els.win.textContent = "Blue " + Math.round(blueWin * 100) + "% · Red " + Math.round((1 - blueWin) * 100) + "%";
+    els.win.textContent =
+      "Blue " +
+      Math.round(blueWin * 100) +
+      "% · Red " +
+      Math.round((1 - blueWin) * 100) +
+      "%" +
+      styleNote;
+    if (styleTitle) els.win.title = styleTitle;
+    else els.win.removeAttribute("title");
     els.win.className = "game-label " + (blueWin >= 0.5 ? "win-positive" : "win-negative");
   }
 
@@ -1978,6 +2000,9 @@
         offlane: Number(row.Offlane) || 0,
       };
     });
+    if (window.HotsCompStyles && window.HotsCompStyles.loadTables) {
+      window.HotsCompStyles.loadTables(loaded[2], loaded[3]);
+    }
     valuesReady = true;
     render();
   });

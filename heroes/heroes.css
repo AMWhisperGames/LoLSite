@@ -263,3 +263,22 @@
 .comfort-file {
   display: none;
 }
+
+.comp-style-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--comp-color, #888) 55%, transparent);
+  background: color-mix(in srgb, var(--comp-color, #888) 18%, transparent);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.comp-style-chip.compact {
+  padding: 1px 6px;
+  font-size: 0.72rem;
+}
