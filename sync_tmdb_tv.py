@@ -41,6 +41,61 @@ TMDB_DISCOVER_GENRES = [
     18,  # Drama
     80,  # Crime
     9648,  # Mystery
+    10768,  # War & Politics
+]
+
+# Prestige / major shows that fall off "popular now" charts.
+MUST_INCLUDE_IDS = [
+    67744,  # Mindhunter
+    213241,  # Lockwood & Co.
+    70523,  # Dark (Netflix)
+    66732,  # Stranger Things
+    1396,  # Breaking Bad
+    1399,  # Game of Thrones
+    1405,  # Dexter
+    1408,  # House
+    1412,  # Arrow
+    1416,  # Grey's Anatomy
+    1622,  # Supernatural
+    19885,  # Sherlock
+    46648,  # True Detective
+    60625,  # Rick and Morty
+    60735,  # The Flash
+    63174,  # Lucifer
+    67178,  # Legion
+    69740,  # The Good Place
+    71446,  # Money Heist
+    76479,  # The Boys
+    82856,  # The Mandalorian
+    84958,  # Loki
+    87108,  # Chernobyl
+    87739,  # The Witcher
+    94997,  # House of the Dragon
+    95557,  # Invincible
+    100088,  # The Last of Us
+    117376,  # Wednesday
+    124364,  # From
+]
+MUST_INCLUDE_QUERIES = [
+    "Mindhunter",
+    "Lockwood & Co.",
+    "The OA",
+    "Hannibal",
+    "Fargo",
+    "The Wire",
+    "Better Call Saul",
+    "Ozark",
+    "Narcos",
+    "Black Mirror",
+    "Westworld",
+    "The Expanse",
+    "Mr. Robot",
+    "Twin Peaks",
+    "Colony",
+    "Altered Carbon",
+    "Sense8",
+    "The Umbrella Academy",
+    "Shadow and Bone",
 ]
 
 GENRE_MAP = {
@@ -219,48 +274,89 @@ def tmdb_get(path: str, api_key: str, params: dict | None = None) -> dict:
 def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
     ids: list[int] = []
     seen: set[int] = set()
+    pinned: list[int] = []
 
-    def add_page(results: list[dict]) -> None:
+    def add_id(tid: int, *, pin: bool = False) -> None:
+        if not tid or tid in seen:
+            return
+        seen.add(tid)
+        if pin:
+            pinned.append(tid)
+        else:
+            ids.append(tid)
+
+    def add_page(results: list[dict], *, pin: bool = False) -> None:
         for row in results:
             tid = int(row.get("id") or 0)
-            if not tid or tid in seen:
+            if not tid:
                 continue
             # Skip anime-heavy / kids noise lightly; still allow most scripted TV.
             origin = row.get("origin_country") or []
-            if origin == ["JP"] and "Animation" in (row.get("genre_ids") or []):
+            genre_ids = row.get("genre_ids") or []
+            if origin == ["JP"] and 16 in genre_ids:
                 continue
-            seen.add(tid)
-            ids.append(tid)
+            add_id(tid, pin=pin)
 
+    # 1) Must-include prestige / commonly missed titles.
+    for tid in MUST_INCLUDE_IDS:
+        add_id(int(tid), pin=True)
+    for query in MUST_INCLUDE_QUERIES:
+        print(f"TMDB search seed “{query}”…", flush=True)
+        data = tmdb_get(
+            "/search/tv",
+            api_key,
+            {"query": query, "language": "en-US", "include_adult": "false"},
+        )
+        results = data.get("results") or []
+        if results:
+            add_id(int(results[0]["id"]), pin=True)
+        time.sleep(0.2)
+
+    # 2) Currently popular.
     for page in range(1, 16):
-        if len(ids) >= max_titles:
+        if len(seen) >= max_titles:
             break
         print(f"TMDB popular page {page}…", flush=True)
         data = tmdb_get("/tv/popular", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
         time.sleep(0.25)
 
-    for genre_id in TMDB_DISCOVER_GENRES:
-        for page in range(1, 5):
-            if len(ids) >= max_titles:
-                break
-            print(f"TMDB discover genre={genre_id} page {page}…", flush=True)
-            data = tmdb_get(
-                "/discover/tv",
-                api_key,
-                {
-                    "page": page,
-                    "language": "en-US",
-                    "sort_by": "popularity.desc",
-                    "with_genres": str(genre_id),
-                    "with_original_language": "en",
-                    "include_null_first_air_dates": "false",
-                },
-            )
-            add_page(data.get("results") or [])
-            time.sleep(0.25)
+    # 3) All-time / highly voted (keeps finished prestige shows).
+    for page in range(1, 11):
+        if len(seen) >= max_titles:
+            break
+        print(f"TMDB top_rated page {page}…", flush=True)
+        data = tmdb_get("/tv/top_rated", api_key, {"page": page, "language": "en-US"})
+        add_page(data.get("results") or [])
+        time.sleep(0.25)
 
-    return ids[:max_titles]
+    for genre_id in TMDB_DISCOVER_GENRES:
+        for sort_by in ("popularity.desc", "vote_count.desc"):
+            for page in range(1, 5):
+                if len(seen) >= max_titles:
+                    break
+                print(f"TMDB discover genre={genre_id} sort={sort_by} page {page}…", flush=True)
+                data = tmdb_get(
+                    "/discover/tv",
+                    api_key,
+                    {
+                        "page": page,
+                        "language": "en-US",
+                        "sort_by": sort_by,
+                        "with_genres": str(genre_id),
+                        "with_original_language": "en",
+                        "include_null_first_air_dates": "false",
+                        "vote_count.gte": "50" if sort_by == "vote_count.desc" else "0",
+                    },
+                )
+                add_page(data.get("results") or [])
+                time.sleep(0.22)
+
+    # Pinned titles always kept even if over max.
+    room = max(0, max_titles - len(pinned))
+    merged = pinned + ids[:room]
+    print(f"Collected {len(merged)} ids ({len(pinned)} pinned)", flush=True)
+    return merged
 
 
 def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
@@ -464,7 +560,7 @@ def compact_collab(collab: dict[str, dict[str, float]]) -> dict[str, dict[str, f
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync Western TV for Whisper Taste.")
-    parser.add_argument("--max", type=int, default=520, help="Max TV titles to keep.")
+    parser.add_argument("--max", type=int, default=700, help="Max TV titles to keep.")
     parser.add_argument("--out", type=Path, default=ROOT / "media_tv.json")
     parser.add_argument(
         "--source",
@@ -478,7 +574,7 @@ def main() -> int:
     if not api_key:
         key_file = ROOT / "tmdb_api_key.txt"
         if key_file.exists():
-            api_key = key_file.read_text(encoding="utf-8").strip()
+            api_key = key_file.read_text(encoding="utf-8").strip().splitlines()[0].strip()
     source = args.source
     if source == "auto":
         source = "tmdb" if api_key else "tvmaze"
