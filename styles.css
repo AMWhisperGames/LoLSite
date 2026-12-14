@@ -5085,6 +5085,121 @@ body.home-page {
   overflow: hidden;
 }
 
+.taste-score-meter {
+  display: grid;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(8, 10, 14, 0.55);
+}
+
+.taste-score-meter-top {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  font-family: Sora, Manrope, sans-serif;
+}
+
+.taste-score-meter-top strong {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  min-height: 0;
+  display: inline;
+  -webkit-line-clamp: unset;
+}
+
+.taste-score-meter-top span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.taste-score-meter-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(197, 208, 216, 0.14);
+  overflow: hidden;
+}
+
+.taste-score-meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  width: 0;
+  transition: width 220ms ease;
+}
+
+.taste-score-meter.is-elite {
+  border-color: rgba(255, 196, 86, 0.35);
+  background: linear-gradient(135deg, rgba(255, 196, 86, 0.16), rgba(8, 10, 14, 0.4));
+}
+.taste-score-meter.is-elite .taste-score-meter-top strong {
+  color: #ffd27a;
+}
+.taste-score-meter.is-elite .taste-score-meter-fill {
+  background: linear-gradient(90deg, #e6a423, #ffd27a);
+  box-shadow: 0 0 12px rgba(255, 196, 86, 0.35);
+}
+
+.taste-score-meter.is-high {
+  border-color: rgba(74, 194, 128, 0.35);
+  background: linear-gradient(135deg, rgba(74, 194, 128, 0.14), rgba(8, 10, 14, 0.4));
+}
+.taste-score-meter.is-high .taste-score-meter-top strong {
+  color: #8fd4a8;
+}
+.taste-score-meter.is-high .taste-score-meter-fill {
+  background: linear-gradient(90deg, #2f9e63, #8fd4a8);
+  box-shadow: 0 0 12px rgba(74, 194, 128, 0.28);
+}
+
+.taste-score-meter.is-good {
+  border-color: rgba(90, 168, 255, 0.35);
+  background: linear-gradient(135deg, rgba(90, 168, 255, 0.14), rgba(8, 10, 14, 0.4));
+}
+.taste-score-meter.is-good .taste-score-meter-top strong {
+  color: #8ec5ff;
+}
+.taste-score-meter.is-good .taste-score-meter-fill {
+  background: linear-gradient(90deg, #3a7fd0, #8ec5ff);
+}
+
+.taste-score-meter.is-mid {
+  border-color: rgba(197, 208, 216, 0.2);
+}
+.taste-score-meter.is-mid .taste-score-meter-top strong {
+  color: #d7dee4;
+}
+.taste-score-meter.is-mid .taste-score-meter-fill {
+  background: linear-gradient(90deg, #7a8490, #c5d0d8);
+}
+
+.taste-score-meter.is-low {
+  border-color: rgba(239, 140, 80, 0.35);
+  background: linear-gradient(135deg, rgba(239, 140, 80, 0.12), rgba(8, 10, 14, 0.4));
+}
+.taste-score-meter.is-low .taste-score-meter-top strong {
+  color: #ffb07a;
+}
+.taste-score-meter.is-low .taste-score-meter-fill {
+  background: linear-gradient(90deg, #c86a2e, #ffb07a);
+}
+
+.taste-score-meter.is-bad {
+  border-color: rgba(239, 91, 110, 0.4);
+  background: linear-gradient(135deg, rgba(239, 91, 110, 0.14), rgba(8, 10, 14, 0.4));
+}
+.taste-score-meter.is-bad .taste-score-meter-top strong {
+  color: #ff8f9c;
+}
+.taste-score-meter.is-bad .taste-score-meter-fill {
+  background: linear-gradient(90deg, #c43b4d, #ff8f9c);
+  box-shadow: 0 0 12px rgba(239, 91, 110, 0.28);
+}
+
 .taste-score {
   position: absolute;
   top: 10px;

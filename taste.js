@@ -808,6 +808,42 @@ function actionButtons(key, onChange) {
   return row;
 }
 
+function scoreTone(score) {
+  const n = clampRate(score);
+  if (n == null) return "unset";
+  if (n >= 9) return "elite";
+  if (n >= 8) return "high";
+  if (n >= 6) return "good";
+  if (n >= 5) return "mid";
+  if (n >= 3) return "low";
+  return "bad";
+}
+
+function scoreMeter(score) {
+  const n = clampRate(score);
+  const wrap = document.createElement("div");
+  wrap.className = "taste-score-meter is-" + scoreTone(n);
+  wrap.setAttribute("aria-label", "Rated " + n + " out of 10");
+
+  const top = document.createElement("div");
+  top.className = "taste-score-meter-top";
+  const value = document.createElement("strong");
+  value.textContent = String(n);
+  const outOf = document.createElement("span");
+  outOf.textContent = "/10";
+  top.append(value, outOf);
+
+  const track = document.createElement("div");
+  track.className = "taste-score-meter-track";
+  const fill = document.createElement("div");
+  fill.className = "taste-score-meter-fill";
+  fill.style.width = (n / RATE_MAX) * 100 + "%";
+  track.append(fill);
+
+  wrap.append(top, track);
+  return wrap;
+}
+
 function cardFor(item, extra) {
   const key = mediaKey(item);
   const a = document.createElement("a");
@@ -847,6 +883,9 @@ function cardFor(item, extra) {
   if (item.score) bits.push(item.score + "%");
   meta.textContent = bits.join(" · ");
   body.append(title, meta);
+  if (extra && extra.scoreDisplay != null) {
+    body.append(scoreMeter(extra.scoreDisplay));
+  }
   if (extra && extra.reason) {
     const reason = document.createElement("p");
     reason.className = "taste-reason";
@@ -1343,7 +1382,7 @@ function renderList() {
     if (readOnly) {
       root.append(
         cardFor(rows[i].item, {
-          reason: rows[i].rating.score + " / 10",
+          scoreDisplay: rows[i].rating.score,
           hideRate: true,
           hideWatch: true,
           hideAvoid: true,
@@ -1352,7 +1391,7 @@ function renderList() {
     } else {
       root.append(
         cardFor(rows[i].item, {
-          reason: rows[i].rating.score + " / 10",
+          scoreDisplay: rows[i].rating.score,
           onRate: renderList,
           hideWatch: true,
           hideAvoid: true,
