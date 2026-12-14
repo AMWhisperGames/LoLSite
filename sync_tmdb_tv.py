@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Pull Western TV catalog + collab edges for Whisper Taste.
+"""Pull a unified TV/anime catalog + collab edges for Whisper Taste.
 
-Prefers TMDB when TMDB_API_KEY is set; otherwise falls back to TVMaze (no key).
+One TMDB show graph (live-action + anime). Prefers TMDB when TMDB_API_KEY is
+set; otherwise falls back to TVMaze (no key).
 
   set TMDB_API_KEY=...
   python sync_tmdb_tv.py
-  python sync_tmdb_tv.py --max 500
+  python sync_tmdb_tv.py --max 1200
 
 Writes:
-  media_tv.json          — TV items + edges (intermediate)
+  media_tv.json          — intermediate items + edges
+  media.js / media.json  — site catalog (kind=tv, anime flag)
+  media_collab.js        — collab edges
 """
 
 from __future__ import annotations
@@ -46,8 +49,8 @@ TMDB_DISCOVER_GENRES = [
     10764,  # Reality
     99,  # Documentary
     10751,  # Family
-    10762,  # Kids (light; JP anime still filtered)
-    16,  # Animation (non-JP kept)
+    10762,  # Kids
+    16,  # Animation (includes anime)
 ]
 
 # Prestige / major shows that fall off "popular now" charts.
@@ -101,6 +104,25 @@ MUST_INCLUDE_IDS = [
     129552,  # The Night Agent
     126308,  # Shōgun (2024)
     106379,  # Fallout
+    # Anime (TMDB TV)
+    95479,  # Attack on Titan
+    85937,  # Demon Slayer
+    100083,  # Jujutsu Kaisen
+    114410,  # Chainsaw Man
+    209867,  # Frieren
+    120089,  # Spy x Family
+    1429,  # Attack on Titan (alt / older entry)
+    46261,  # Naruto Shippuden
+    46298,  # Naruto
+    37854,  # One Piece
+    13916,  # Death Note
+    31911,  # Fullmetal Alchemist: Brotherhood
+    30984,  # Bleach
+    45790,  # Hunter x Hunter (2011)
+    83095,  # The Promised Neverland
+    94605,  # Arcane (animation bridge)
+    60625,  # Rick and Morty
+    95557,  # Invincible
 ]
 MUST_INCLUDE_QUERIES = [
     "Culinary Class Wars",
@@ -274,6 +296,25 @@ def super_tags(title: str, synopsis: str, genres: list[str]) -> list[dict]:
     return tags[:8]
 
 
+def is_anime_show(
+    *,
+    genres: list[str],
+    origin_country: list[str] | None = None,
+    keywords: list[str] | None = None,
+    original_language: str = "",
+) -> bool:
+    genres_l = {g.lower() for g in genres}
+    if "anime" in genres_l:
+        return True
+    origin = origin_country or []
+    keyed = " ".join(keywords or []).lower()
+    if "anime" in keyed:
+        return True
+    animated = "animation" in genres_l
+    jp = "JP" in origin or (original_language or "").lower() == "ja"
+    return animated and jp
+
+
 def pack_tv_item(
     *,
     tv_id: int,
@@ -289,13 +330,19 @@ def pack_tv_item(
     network: str,
     status: str,
     related: list[dict],
+    anime: bool = False,
+    origin_country: list[str] | None = None,
+    original_language: str = "",
 ) -> dict:
     genres_n = normalize_genres(genres)
+    if anime and "Anime" not in genres_n:
+        genres_n = ["Anime"] + genres_n
     tags = super_tags(title, synopsis, genres_n)
     studios = [network] if network else []
     packed = {
         "id": int(tv_id),
         "kind": "tv",
+        "anime": bool(anime),
         "title": title,
         "title_romaji": "",
         "title_native": "",
@@ -317,6 +364,10 @@ def pack_tv_item(
     }
     if network:
         packed["network"] = network
+    if origin_country:
+        packed["origin"] = list(origin_country)[:4]
+    if original_language:
+        packed["lang"] = original_language
     return packed
 
 
@@ -347,11 +398,6 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
         for row in results:
             tid = int(row.get("id") or 0)
             if not tid:
-                continue
-            # Skip anime-heavy / kids noise lightly; still allow most scripted TV.
-            origin = row.get("origin_country") or []
-            genre_ids = row.get("genre_ids") or []
-            if origin == ["JP"] and 16 in genre_ids:
                 continue
             add_id(tid, pin=pin)
 
@@ -424,6 +470,28 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
                 add_page(data.get("results") or [])
                 time.sleep(0.2)
 
+    # Japanese animation / anime (same collab graph as live-action TV).
+    for sort_by in ("popularity.desc", "vote_count.desc"):
+        for page in range(1, 10):
+            if len(seen) >= max_titles * 2:
+                break
+            print(f"TMDB discover anime sort={sort_by} page {page}…", flush=True)
+            data = tmdb_get(
+                "/discover/tv",
+                api_key,
+                {
+                    "page": page,
+                    "language": "en-US",
+                    "sort_by": sort_by,
+                    "with_genres": "16",
+                    "with_original_language": "ja",
+                    "include_null_first_air_dates": "false",
+                    "vote_count.gte": "25" if sort_by == "vote_count.desc" else "8",
+                },
+            )
+            add_page(data.get("results") or [])
+            time.sleep(0.2)
+
     # Pinned titles always kept even if over max.
     room = max(0, max_titles - len(pinned))
     merged = pinned + ids[:room]
@@ -479,6 +547,14 @@ def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
     consume(detail.get("recommendations") or {}, 8.0)
     consume(detail.get("similar") or {}, 5.0)
 
+    origin = list(detail.get("origin_country") or [])
+    original_language = str(detail.get("original_language") or "")
+    anime = is_anime_show(
+        genres=genres,
+        origin_country=origin,
+        keywords=keywords,
+        original_language=original_language,
+    )
     item = pack_tv_item(
         tv_id=tv_id,
         title=detail.get("name") or detail.get("original_name") or f"TV {tv_id}",
@@ -493,6 +569,9 @@ def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
         network=network,
         status=detail.get("status") or "",
         related=related,
+        anime=anime,
+        origin_country=origin,
+        original_language=original_language,
     )
     return item, edges
 
@@ -541,13 +620,15 @@ def sync_tvmaze(max_titles: int) -> tuple[list[dict], dict[str, dict[str, float]
                 break
             if not isinstance(row, dict):
                 continue
-            if (row.get("language") or "").lower() != "english":
+            lang = (row.get("language") or "").lower()
+            if lang not in ("english", "japanese"):
                 continue
             if (row.get("type") or "") not in ("Scripted", "Animation"):
                 continue
             genres = list(row.get("genres") or [])
-            if "Anime" in genres:
-                continue
+            anime = "Anime" in genres or (
+                (row.get("type") or "") == "Animation" and lang == "japanese"
+            )
             tid = int(row.get("id") or 0)
             if not tid or tid in seen:
                 continue
@@ -584,6 +665,8 @@ def sync_tvmaze(max_titles: int) -> tuple[list[dict], dict[str, dict[str, float]
                     network=network,
                     status=row.get("status") or "",
                     related=[],
+                    anime=anime,
+                    original_language="ja" if lang == "japanese" else "en",
                 )
             )
         page += 1
@@ -630,10 +713,20 @@ def compact_collab(collab: dict[str, dict[str, float]]) -> dict[str, dict[str, f
     return out
 
 
+def write_js(path: Path, global_name: str, payload: dict) -> None:
+    path.write_text(
+        f"window.{global_name} = {json.dumps(payload, separators=(',', ':'))};\n",
+        encoding="utf-8",
+    )
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync Western TV for Whisper Taste.")
-    parser.add_argument("--max", type=int, default=1000, help="Max TV titles to keep.")
+    parser = argparse.ArgumentParser(description="Sync unified TV+anime catalog for Whisper Taste.")
+    parser.add_argument("--max", type=int, default=1200, help="Max titles to keep.")
     parser.add_argument("--out", type=Path, default=ROOT / "media_tv.json")
+    parser.add_argument("--out-js", type=Path, default=ROOT / "media.js")
+    parser.add_argument("--out-json", type=Path, default=ROOT / "media.json")
+    parser.add_argument("--out-collab", type=Path, default=ROOT / "media_collab.js")
     parser.add_argument(
         "--source",
         choices=["auto", "tmdb", "tvmaze"],
@@ -654,7 +747,7 @@ def main() -> int:
     if source == "tmdb":
         if not api_key:
             raise SystemExit("TMDB_API_KEY is required for --source tmdb")
-        print("Source: TMDB", flush=True)
+        print("Source: TMDB (live-action + anime)", flush=True)
         items, collab = sync_tmdb(api_key, max(50, args.max))
         source_label = "TMDB"
     else:
@@ -663,17 +756,46 @@ def main() -> int:
         source_label = "TVMaze"
 
     compact = compact_collab(collab)
+    synced = datetime.now().isoformat(timespec="seconds")
+    anime_n = sum(1 for it in items if it.get("anime"))
     payload = {
         "source": source_label,
         "kind": "tv",
+        "kinds": ["tv"],
         "count": len(items),
-        "synced": datetime.now().isoformat(timespec="seconds"),
+        "anime": anime_n,
+        "synced": synced,
         "items": items,
         "edges": compact,
         "pairs": sum(len(v) for v in compact.values()),
     }
     args.out.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    print(f"Wrote {len(items)} TV -> {args.out.name} ({payload['pairs']} collab pairs)", flush=True)
+
+    site = {
+        "source": source_label,
+        "kinds": ["tv"],
+        "count": len(items),
+        "anime": anime_n,
+        "synced": synced,
+        "items": items,
+    }
+    args.out_json.write_text(json.dumps(site, separators=(",", ":")), encoding="utf-8")
+    write_js(args.out_js, "RIFT_MEDIA", site)
+    write_js(
+        args.out_collab,
+        "RIFT_MEDIA_COLLAB",
+        {
+            "source": f"{source_label} recommendations",
+            "synced": synced,
+            "pairs": payload["pairs"],
+            "edges": compact,
+        },
+    )
+    print(
+        f"Wrote {len(items)} shows ({anime_n} anime) -> {args.out_js.name}; "
+        f"{payload['pairs']} collab pairs",
+        flush=True,
+    )
     return 0
 
 

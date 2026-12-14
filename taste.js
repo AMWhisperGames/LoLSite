@@ -13,20 +13,21 @@ const LEGACY_SCORE = {
   disliked: 2,
 };
 
-let mediaBundle = { items: [], kinds: ["anime"] };
+let mediaBundle = { items: [], kinds: ["tv"] };
 let collabEdges = {};
 let itemByKey = {};
 let itemByMalId = {};
 let userState = { ratings: {}, watchlist: {}, avoid: {} };
-let libraryKind = "All";
+let libraryFacet = "All"; // All | Anime | Live
 let libraryGenre = "All";
 let librarySearch = "";
-let queueKind = "All";
+let queueFacet = "All";
 let queueGenre = "All";
 let queueSearch = "";
 let listFilter = "all";
 let hideRated = false;
 let ratingRefreshTimer = 0;
+const FACET_OPTIONS = ["All", "Anime", "Live"];
 
 function mediaKey(item) {
   return item.kind + ":" + item.id;
@@ -34,8 +35,32 @@ function mediaKey(item) {
 
 function parseKey(key) {
   const i = String(key).indexOf(":");
-  if (i < 0) return { kind: "anime", id: Number(key) || key };
+  if (i < 0) return { kind: "tv", id: Number(key) || key };
   return { kind: key.slice(0, i), id: Number(key.slice(i + 1)) || key.slice(i + 1) };
+}
+
+function isAnimeItem(item) {
+  if (!item) return false;
+  if (item.anime) return true;
+  const genres = item.genres || [];
+  for (let i = 0; i < genres.length; i += 1) {
+    if (String(genres[i]).toLowerCase() === "anime") return true;
+  }
+  return false;
+}
+
+function matchesFacet(item, facet) {
+  if (!facet || facet === "All") return true;
+  const anime = isAnimeItem(item);
+  if (facet === "Anime") return anime;
+  if (facet === "Live") return !anime;
+  return true;
+}
+
+function titleKey(title) {
+  return String(title || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
 }
 
 function clampRate(n) {
@@ -179,13 +204,20 @@ function setRating(key, value) {
 }
 
 function findItemByTitle(title, preferKind) {
-  const t = (title || "").toLowerCase();
-  if (!t) return null;
+  const exact = (title || "").toLowerCase();
+  const compact = titleKey(title);
+  if (!exact && !compact) return null;
   const items = mediaBundle.items || [];
   let fallback = null;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
-    if ((item.title || "").toLowerCase() !== t) continue;
+    const itemExact = (item.title || "").toLowerCase();
+    const itemCompact = titleKey(item.title);
+    const hit =
+      (exact && itemExact === exact) ||
+      (compact && itemCompact && itemCompact === compact) ||
+      (compact && itemCompact && (itemCompact.indexOf(compact) === 0 || compact.indexOf(itemCompact) === 0) && Math.min(compact.length, itemCompact.length) >= 8);
+    if (!hit) continue;
     if (preferKind && item.kind === preferKind) return item;
     if (!fallback) fallback = item;
   }
@@ -193,7 +225,7 @@ function findItemByTitle(title, preferKind) {
 }
 
 function rematerializeRatings() {
-  // Catalog ID churn (TVMaze → TMDB) can orphan ratings. Reattach by saved title.
+  // Catalog ID churn + anime→unified TV migration. Reattach by saved title.
   const keys = Object.keys(userState.ratings || {});
   let changed = false;
   for (let i = 0; i < keys.length; i += 1) {
@@ -201,8 +233,8 @@ function rematerializeRatings() {
     if (itemByKey[key]) continue;
     const entry = userState.ratings[key];
     if (!entry || !entry.title) continue;
-    const preferKind = entry.kind || parseKey(key).kind;
-    const hit = findItemByTitle(entry.title, preferKind);
+    const preferKind = entry.kind === "anime" ? "tv" : entry.kind || parseKey(key).kind;
+    const hit = findItemByTitle(entry.title, preferKind === "anime" ? "tv" : preferKind);
     if (!hit) continue;
     const nextKey = mediaKey(hit);
     if (nextKey === key) continue;
@@ -371,9 +403,8 @@ function featureSet(item) {
   const studios = item.studios || [];
   for (let i = 0; i < studios.length; i += 1) bag["s:" + studios[i]] = 0.55;
   if (item.network) bag["s:" + item.network] = 0.55;
-  // Keep format soft so anime TV and Western TV can still bridge on themes.
   if (item.format) bag["f:" + item.format] = 0.18;
-  if (item.kind) bag["k:" + item.kind] = 0.12;
+  if (isAnimeItem(item)) bag["t:Anime"] = Math.max(bag["t:Anime"] || 0, 0.55);
   return bag;
 }
 
@@ -431,7 +462,7 @@ function similarForItem(item, limit) {
   }
   const related = item.related || [];
   for (let i = 0; i < related.length; i += 1) {
-    const dst = "anime:" + related[i].id;
+    const dst = (item.kind || "tv") + ":" + related[i].id;
     if (dst === key || !itemByKey[dst]) continue;
     bag[dst] = (bag[dst] || 0) + 1.35;
   }
@@ -557,12 +588,9 @@ function scoreCandidate(item) {
   for (let i = 0; i < pos.length; i += 1) {
     const seed = pos[i];
     const w = ratingWeight(seed.rating.score);
-    const crossKind = (seed.item.kind || "anime") !== (item.kind || "anime");
     const cw = collabWeight(seed.key, key);
     if (cw) {
-      // TV collab edges are thinner than AniList — amplify same-kind TV links.
-      const collabScale = !crossKind && (item.kind || "anime") === "tv" ? 2.1 : 1;
-      const part = Math.log1p(cw) * w * collabScale;
+      const part = Math.log1p(cw) * w * 1.45;
       collabPos += part;
       whyPos.push({
         kind: "collab",
@@ -571,13 +599,8 @@ function scoreCandidate(item) {
       });
     }
     const tw = themeOverlap(seed.item, item);
-    // Cross-kind pairs rely on themes (no shared collab graph), so boost them.
-    // Same-kind TV also leans harder on themes when collab is sparse.
-    let themeScale = crossKind ? 4.4 : 3.2;
-    if (!crossKind && (item.kind || "anime") === "tv") themeScale = 4.0;
-    const themeFloor = crossKind ? 0.06 : item.kind === "tv" ? 0.05 : 0.08;
-    if (tw > themeFloor) {
-      const part = tw * w * themeScale;
+    if (tw > 0.07) {
+      const part = tw * w * 3.5;
       themePos += part;
       whyPos.push({
         kind: "theme",
@@ -591,7 +614,6 @@ function scoreCandidate(item) {
   for (let i = 0; i < neg.length; i += 1) {
     const seed = neg[i];
     const w = Math.abs(ratingWeight(seed.rating.score));
-    const crossKind = (seed.item.kind || "anime") !== (item.kind || "anime");
     const cw = collabWeight(seed.key, key);
     if (cw) {
       const part = Math.log1p(cw) * w;
@@ -600,10 +622,8 @@ function scoreCandidate(item) {
       if (part >= HARD_AVOID) hard += 1;
     }
     const tw = themeOverlap(seed.item, item);
-    const themeScale = crossKind ? 4.4 : 3.2;
-    const themeFloor = crossKind ? 0.1 : 0.12;
-    if (tw > themeFloor) {
-      const part = tw * w * themeScale;
+    if (tw > 0.11) {
+      const part = tw * w * 3.5;
       themeNeg += part;
       whyNeg.push({
         kind: "theme",
@@ -613,9 +633,9 @@ function scoreCandidate(item) {
       });
     }
     const related = seed.item.related || [];
-    const seedKind = seed.item.kind || "anime";
+    const seedKind = seed.item.kind || "tv";
     for (let r = 0; r < related.length; r += 1) {
-      if (related[r].id === item.id && seedKind === (item.kind || "anime")) {
+      if (related[r].id === item.id && seedKind === (item.kind || "tv")) {
         hard += 2;
         whyNeg.push({ kind: "related", seed: seed.item.title, weight: 3 });
       }
@@ -1027,8 +1047,8 @@ function cardFor(item, extra) {
   const meta = document.createElement("p");
   meta.className = "muted taste-card-meta";
   const bits = [];
-  if (item.kind && item.kind !== "anime") bits.push(String(item.kind).toUpperCase());
-  else if (item.kind === "anime") bits.push("Anime");
+  if (isAnimeItem(item)) bits.push("Anime");
+  else bits.push("TV");
   if (item.year) bits.push(String(item.year));
   if (item.format) bits.push(item.format.replace(/_/g, " "));
   if (item.network) bits.push(item.network);
@@ -1120,7 +1140,7 @@ function renderQueue() {
     return;
   }
 
-  const recs = recommendations(queueKind === "All" ? 48 : 36)
+  const recs = recommendations(queueFacet === "All" ? 48 : 36)
     .filter(function (row) {
       return matchesQueueFilters(row.item);
     })
@@ -1129,15 +1149,22 @@ function renderQueue() {
     if (hint) hint.hidden = false;
     const popular = [];
     const pool = mediaBundle.items || [];
-    const kindCounts = {};
+    let animeN = 0;
+    let liveN = 0;
     for (let i = 0; i < pool.length && popular.length < 36; i += 1) {
       const item = pool[i];
       if (!matchesQueueFilters(item)) continue;
       const key = mediaKey(item);
       if (isAvoided(key) || ratingOf(key)) continue;
-      const kind = item.kind || "anime";
-      if (queueKind === "All" && (kindCounts[kind] || 0) >= 18) continue;
-      kindCounts[kind] = (kindCounts[kind] || 0) + 1;
+      if (queueFacet === "All") {
+        if (isAnimeItem(item)) {
+          if (animeN >= 18) continue;
+          animeN += 1;
+        } else {
+          if (liveN >= 18) continue;
+          liveN += 1;
+        }
+      }
       popular.push(item);
     }
     if (!popular.length) recRoot.append(filteredEmpty);
@@ -1162,12 +1189,12 @@ function renderQueue() {
   }
 }
 
-function allGenres(kindFilter) {
-  const kind = kindFilter == null ? libraryKind : kindFilter;
+function allGenres(facetFilter) {
+  const facet = facetFilter == null ? libraryFacet : facetFilter;
   const bag = {};
   const items = mediaBundle.items || [];
   for (let i = 0; i < items.length; i += 1) {
-    if (kind !== "All" && items[i].kind !== kind) continue;
+    if (!matchesFacet(items[i], facet)) continue;
     const genres = expandGenres(items[i].genres || []);
     for (let g = 0; g < genres.length; g += 1) bag[genres[g]] = true;
   }
@@ -1176,25 +1203,25 @@ function allGenres(kindFilter) {
 
 function matchesQueueFilters(item) {
   if (!item) return false;
-  if (queueKind !== "All" && item.kind !== queueKind) return false;
+  if (!matchesFacet(item, queueFacet)) return false;
   if (queueGenre !== "All" && expandGenres(item.genres || []).indexOf(queueGenre) === -1) return false;
   if (!titleMatches(item, queueSearch.trim().toLowerCase())) return false;
   return true;
 }
 
 function renderQueueFilters() {
-  const kindOptions = ["All"].concat(mediaBundle.kinds || ["anime"]);
   const kindRoot = document.getElementById("taste-queue-kind-chips");
   if (kindRoot) {
+    kindRoot.setAttribute("aria-label", "Catalog");
     kindRoot.innerHTML = "";
-    for (let i = 0; i < kindOptions.length; i += 1) {
-      const name = kindOptions[i];
+    for (let i = 0; i < FACET_OPTIONS.length; i += 1) {
+      const name = FACET_OPTIONS[i];
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = kindLabel(name);
-      btn.classList.toggle("active", name === queueKind);
+      btn.textContent = facetLabel(name);
+      btn.classList.toggle("active", name === queueFacet);
       btn.addEventListener("click", function () {
-        queueKind = name;
+        queueFacet = name;
         queueGenre = "All";
         renderQueue();
       });
@@ -1203,13 +1230,20 @@ function renderQueueFilters() {
   }
   renderChips(
     document.getElementById("taste-queue-genre-chips"),
-    ["All"].concat(allGenres(queueKind).slice(0, 18)),
+    ["All"].concat(allGenres(queueFacet).slice(0, 18)),
     queueGenre,
     function (name) {
       queueGenre = name;
       renderQueue();
     }
   );
+}
+
+function facetLabel(facet) {
+  if (facet === "All") return "All";
+  if (facet === "Anime") return "Anime";
+  if (facet === "Live") return "Live action";
+  return facet;
 }
 
 function kindLabel(kind) {
@@ -1239,21 +1273,26 @@ function filteredLibrary() {
   const q = librarySearch.trim().toLowerCase();
   const items = mediaBundle.items || [];
   const out = [];
-  // Anime popularity ranks above TV in the merged catalog, so an early global
-  // cap made "All" look anime-only. Budget per kind when mixing.
-  const mix = libraryKind === "All";
-  const perKindCap = mix ? 120 : 200;
-  const totalCap = mix ? 240 : 200;
-  const kindCounts = {};
+  const mix = libraryFacet === "All";
+  const perFacetCap = mix ? 120 : 220;
+  const totalCap = mix ? 240 : 220;
+  let animeN = 0;
+  let liveN = 0;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
-    if (libraryKind !== "All" && item.kind !== libraryKind) continue;
+    if (!matchesFacet(item, libraryFacet)) continue;
     if (libraryGenre !== "All" && expandGenres(item.genres || []).indexOf(libraryGenre) === -1) continue;
     if (!titleMatches(item, q)) continue;
     if (hideRated && ratingOf(mediaKey(item))) continue;
-    const kind = item.kind || "anime";
-    if ((kindCounts[kind] || 0) >= perKindCap) continue;
-    kindCounts[kind] = (kindCounts[kind] || 0) + 1;
+    if (mix) {
+      if (isAnimeItem(item)) {
+        if (animeN >= perFacetCap) continue;
+        animeN += 1;
+      } else {
+        if (liveN >= perFacetCap) continue;
+        liveN += 1;
+      }
+    }
     out.push(item);
     if (out.length >= totalCap) break;
   }
@@ -1285,18 +1324,18 @@ function renderLibrary() {
   renderStats();
   bindHideRated();
   syncHideRatedButton();
-  const kindOptions = ["All"].concat(mediaBundle.kinds || ["anime"]);
   const kindRoot = document.getElementById("taste-kind-chips");
   if (kindRoot) {
+    kindRoot.setAttribute("aria-label", "Catalog");
     kindRoot.innerHTML = "";
-    for (let i = 0; i < kindOptions.length; i += 1) {
-      const name = kindOptions[i];
+    for (let i = 0; i < FACET_OPTIONS.length; i += 1) {
+      const name = FACET_OPTIONS[i];
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = kindLabel(name);
-      btn.classList.toggle("active", name === libraryKind);
+      btn.textContent = facetLabel(name);
+      btn.classList.toggle("active", name === libraryFacet);
       btn.addEventListener("click", function () {
-        libraryKind = name;
+        libraryFacet = name;
         libraryGenre = "All";
         renderLibrary();
       });
@@ -1656,7 +1695,7 @@ function renderItem() {
   if (titleEl) titleEl.textContent = item.title;
   if (kicker) {
     kicker.textContent =
-      kindLabel(item.kind || "anime") +
+      (isAnimeItem(item) ? "Anime" : "TV") +
       (item.year ? " · " + item.year : "") +
       (item.network ? " · " + item.network : "");
   }
@@ -1835,16 +1874,16 @@ function bootSharedList() {
 function bootTaste(page) {
   document.body.dataset.tastePage = page;
   loadState();
-  mediaBundle = window.RIFT_MEDIA || { items: [], kinds: ["anime"], count: 0 };
+  mediaBundle = window.RIFT_MEDIA || { items: [], kinds: ["tv"], count: 0 };
   collabEdges = (window.RIFT_MEDIA_COLLAB && window.RIFT_MEDIA_COLLAB.edges) || {};
   if (!(mediaBundle.items && mediaBundle.items.length)) {
-    bootFail("Missing media.js catalog. Run sync_anime.py / sync_tmdb_tv.py / sync_media.py");
+    bootFail("Missing media.js catalog. Run sync_tmdb_tv.py");
     return;
   }
   indexCatalog();
   rematerializeRatings();
-  libraryKind = (mediaBundle.kinds || []).length > 1 ? "All" : (mediaBundle.kinds && mediaBundle.kinds[0]) || "All";
-  queueKind = "All";
+  libraryFacet = "All";
+  queueFacet = "All";
   queueGenre = "All";
   try {
     hideRated = localStorage.getItem("whisper.taste.hideRated") === "1";

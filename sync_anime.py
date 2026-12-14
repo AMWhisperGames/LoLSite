@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Pull AniList anime catalog + recommendation edges for Whisper Taste.
+"""DEPRECATED: AniList-only anime sync.
 
-  python sync_anime.py
-  python sync_anime.py --pages 20
+Taste now uses one TMDB show catalog (live-action + anime) from sync_tmdb_tv.py.
+Keep this script only if you need a historical AniList dump; do not publish it
+as media.js anymore.
 
-Writes:
-  media.js / media.json   — catalog items (kind=anime)
-  media_collab.js         — item-item collaborative edges from AniList recs
+  python sync_tmdb_tv.py
 """
 
 from __future__ import annotations
