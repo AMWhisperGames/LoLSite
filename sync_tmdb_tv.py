@@ -42,6 +42,12 @@ TMDB_DISCOVER_GENRES = [
     80,  # Crime
     9648,  # Mystery
     10768,  # War & Politics
+    35,  # Comedy
+    10764,  # Reality
+    99,  # Documentary
+    10751,  # Family
+    10762,  # Kids (light; JP anime still filtered)
+    16,  # Animation (non-JP kept)
 ]
 
 # Prestige / major shows that fall off "popular now" charts.
@@ -49,6 +55,7 @@ MUST_INCLUDE_IDS = [
     67744,  # Mindhunter
     213241,  # Lockwood & Co.
     70523,  # Dark (Netflix)
+    245684,  # Culinary Class Wars
     66732,  # Stranger Things
     1396,  # Breaking Bad
     1399,  # Game of Thrones
@@ -75,8 +82,28 @@ MUST_INCLUDE_IDS = [
     100088,  # The Last of Us
     117376,  # Wednesday
     124364,  # From
+    1431,  # Criminal Minds
+    1438,  # The Wire
+    4607,  # Lost
+    456,  # The Simpsons
+    1668,  # Friends
+    2316,  # The Office (US)
+    1402,  # The Walking Dead
+    1418,  # The Big Bang Theory
+    2190,  # South Park
+    2710,  # It's Always Sunny in Philadelphia
+    1398,  # The Sopranos
+    62560,  # Mr. Robot
+    73586,  # Yellowstone
+    94605,  # Arcane
+    93405,  # Squid Game
+    110316,  # Alice in Borderland
+    129552,  # The Night Agent
+    126308,  # Shōgun (2024)
+    106379,  # Fallout
 ]
 MUST_INCLUDE_QUERIES = [
+    "Culinary Class Wars",
     "Mindhunter",
     "Lockwood & Co.",
     "The OA",
@@ -96,6 +123,37 @@ MUST_INCLUDE_QUERIES = [
     "Sense8",
     "The Umbrella Academy",
     "Shadow and Bone",
+    "Succession",
+    "The Bear",
+    "Severance",
+    "Slow Horses",
+    "Only Murders in the Building",
+    "The Crown",
+    "Peaky Blinders",
+    "Fleabag",
+    "Ted Lasso",
+    "The White Lotus",
+    "Reservation Dogs",
+    "Beef",
+    "Shogun",
+    "Fallout",
+    "Andor",
+    "The Leftovers",
+    "Station Eleven",
+    "Maid",
+    "Physical 100",
+    "Alone",
+    "The Great British Bake Off",
+    "Top Chef",
+    "Survivor",
+    "The Traitors",
+    "Love Island",
+    "MasterChef",
+    "Hell's Kitchen",
+    "Taskmaster",
+    "Is It Cake",
+    "Next in Fashion",
+    "Queer Eye",
 ]
 
 GENRE_MAP = {
@@ -312,50 +370,64 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
             add_id(int(results[0]["id"]), pin=True)
         time.sleep(0.2)
 
-    # 2) Currently popular.
-    for page in range(1, 16):
-        if len(seen) >= max_titles:
+    # 2) Currently popular + trending + on the air.
+    for page in range(1, 26):
+        if len(seen) >= max_titles * 2:
             break
         print(f"TMDB popular page {page}…", flush=True)
         data = tmdb_get("/tv/popular", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
-        time.sleep(0.25)
+        time.sleep(0.22)
+
+    for page in range(1, 6):
+        print(f"TMDB trending week page {page}…", flush=True)
+        data = tmdb_get("/trending/tv/week", api_key, {"page": page, "language": "en-US"})
+        add_page(data.get("results") or [])
+        time.sleep(0.22)
+
+    for page in range(1, 8):
+        print(f"TMDB on_the_air page {page}…", flush=True)
+        data = tmdb_get("/tv/on_the_air", api_key, {"page": page, "language": "en-US"})
+        add_page(data.get("results") or [])
+        time.sleep(0.22)
 
     # 3) All-time / highly voted (keeps finished prestige shows).
-    for page in range(1, 11):
-        if len(seen) >= max_titles:
+    for page in range(1, 16):
+        if len(seen) >= max_titles * 2:
             break
         print(f"TMDB top_rated page {page}…", flush=True)
         data = tmdb_get("/tv/top_rated", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
-        time.sleep(0.25)
+        time.sleep(0.22)
+
+    # Reality / competition often non-English (e.g. Culinary Class Wars).
+    open_lang_genres = {10764, 99}  # Reality, Documentary
 
     for genre_id in TMDB_DISCOVER_GENRES:
         for sort_by in ("popularity.desc", "vote_count.desc"):
-            for page in range(1, 5):
-                if len(seen) >= max_titles:
+            pages = 6 if genre_id in (18, 35, 10764, 80) else 4
+            for page in range(1, pages + 1):
+                if len(seen) >= max_titles * 2:
                     break
                 print(f"TMDB discover genre={genre_id} sort={sort_by} page {page}…", flush=True)
-                data = tmdb_get(
-                    "/discover/tv",
-                    api_key,
-                    {
-                        "page": page,
-                        "language": "en-US",
-                        "sort_by": sort_by,
-                        "with_genres": str(genre_id),
-                        "with_original_language": "en",
-                        "include_null_first_air_dates": "false",
-                        "vote_count.gte": "50" if sort_by == "vote_count.desc" else "0",
-                    },
-                )
+                params = {
+                    "page": page,
+                    "language": "en-US",
+                    "sort_by": sort_by,
+                    "with_genres": str(genre_id),
+                    "include_null_first_air_dates": "false",
+                    "vote_count.gte": "40" if sort_by == "vote_count.desc" else "10",
+                }
+                if genre_id not in open_lang_genres:
+                    params["with_original_language"] = "en"
+                data = tmdb_get("/discover/tv", api_key, params)
                 add_page(data.get("results") or [])
-                time.sleep(0.22)
+                time.sleep(0.2)
 
     # Pinned titles always kept even if over max.
     room = max(0, max_titles - len(pinned))
     merged = pinned + ids[:room]
-    print(f"Collected {len(merged)} ids ({len(pinned)} pinned)", flush=True)
+    print(f"Collected {len(merged)} ids ({len(pinned)} pinned, pool {len(seen)})", flush=True)
     return merged
 
 
@@ -560,7 +632,7 @@ def compact_collab(collab: dict[str, dict[str, float]]) -> dict[str, dict[str, f
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync Western TV for Whisper Taste.")
-    parser.add_argument("--max", type=int, default=700, help="Max TV titles to keep.")
+    parser.add_argument("--max", type=int, default=1000, help="Max TV titles to keep.")
     parser.add_argument("--out", type=Path, default=ROOT / "media_tv.json")
     parser.add_argument(
         "--source",
