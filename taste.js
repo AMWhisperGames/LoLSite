@@ -373,6 +373,28 @@ const BRIDGE_TAGS = {
   Procedural: 1.05,
 };
 
+// Common TMDB genres glue almost every anime together; keep them quiet.
+const GENRE_WEIGHT = {
+  Anime: 0.22,
+  Animation: 0.2,
+  Action: 0.45,
+  Adventure: 0.45,
+  Drama: 0.5,
+  Comedy: 0.5,
+  Fantasy: 0.55,
+  "Sci-Fi": 0.55,
+  Mystery: 0.85,
+  Crime: 0.9,
+  Horror: 0.95,
+  Thriller: 0.9,
+  Romance: 0.8,
+  Family: 0.55,
+  Kids: 0.45,
+  Reality: 0.85,
+  Documentary: 0.85,
+  War: 0.95,
+};
+
 function expandGenres(genres) {
   const out = [];
   const seen = {};
@@ -392,19 +414,25 @@ function expandGenres(genres) {
 function featureSet(item) {
   const bag = {};
   const genres = expandGenres(item.genres || []);
-  for (let i = 0; i < genres.length; i += 1) bag["g:" + genres[i]] = 1.1;
+  for (let i = 0; i < genres.length; i += 1) {
+    const name = genres[i];
+    bag["g:" + name] = GENRE_WEIGHT[name] != null ? GENRE_WEIGHT[name] : 1.05;
+  }
   const tags = item.tags || [];
   for (let i = 0; i < tags.length; i += 1) {
     const name = tags[i].n;
-    let weight = Math.min(1.2, (tags[i].r || 50) / 100);
+    let weight = Math.min(1.35, (tags[i].r || 50) / 100 + 0.15);
     if (BRIDGE_TAGS[name]) weight *= BRIDGE_TAGS[name];
+    // Keyword tags are more specific than genres — let them lead.
+    if (!BRIDGE_TAGS[name] && (tags[i].r || 0) >= 70) weight *= 1.2;
     bag["t:" + name] = Math.max(bag["t:" + name] || 0, weight);
   }
   const studios = item.studios || [];
   for (let i = 0; i < studios.length; i += 1) bag["s:" + studios[i]] = 0.55;
   if (item.network) bag["s:" + item.network] = 0.55;
-  if (item.format) bag["f:" + item.format] = 0.18;
-  if (isAnimeItem(item)) bag["t:Anime"] = Math.max(bag["t:Anime"] || 0, 0.55);
+  if (item.format) bag["f:" + item.format] = 0.12;
+  // Soft medium marker only — not enough alone to make every anime match.
+  if (isAnimeItem(item)) bag["t:Anime"] = Math.max(bag["t:Anime"] || 0, 0.2);
   return bag;
 }
 
@@ -423,7 +451,25 @@ function themeOverlap(a, b) {
   const bKeys = Object.keys(fb);
   for (let i = 0; i < bKeys.length; i += 1) nb += fb[bKeys[i]] * fb[bKeys[i]];
   if (!na || !nb) return 0;
-  return dot / (Math.sqrt(na) * Math.sqrt(nb));
+  let score = dot / (Math.sqrt(na) * Math.sqrt(nb));
+  // Same-medium pairs need stronger overlap than "both anime / both TV".
+  const bothAnime = isAnimeItem(a) && isAnimeItem(b);
+  const bothLive = !isAnimeItem(a) && !isAnimeItem(b);
+  if (bothAnime || bothLive) {
+    const distinctive = Object.keys(fa).some(function (k) {
+      if (!fb[k]) return false;
+      if (k === "t:Anime" || k === "g:Anime" || k === "g:Animation") return false;
+      if (k === "g:Action" || k === "g:Adventure" || k === "g:Drama" || k === "g:Comedy")
+        return false;
+      if (k.indexOf("f:") === 0) return false;
+      return true;
+    });
+    if (!distinctive) score *= 0.35;
+  } else {
+    // Cross medium: only bridge on specific tags / niche genres.
+    score *= 0.55;
+  }
+  return score;
 }
 
 function sharedThemes(a, b, limit) {
@@ -447,7 +493,14 @@ function sharedThemes(a, b, limit) {
 function collabWeight(srcKey, dstKey) {
   const row = collabEdges[srcKey];
   if (!row) return 0;
-  return row[dstKey] || 0;
+  let w = row[dstKey] || 0;
+  if (!w) return 0;
+  const src = itemByKey[srcKey];
+  const dst = itemByKey[dstKey];
+  if (src && dst && isAnimeItem(src) !== isAnimeItem(dst)) {
+    w *= 0.4;
+  }
+  return w;
 }
 
 function similarForItem(item, limit) {
@@ -458,7 +511,7 @@ function similarForItem(item, limit) {
   for (let i = 0; i < edgeKeys.length; i += 1) {
     const dst = edgeKeys[i];
     if (dst === key || !itemByKey[dst]) continue;
-    bag[dst] = (bag[dst] || 0) + Math.log1p(edges[dst]) * 2.4;
+    bag[dst] = (bag[dst] || 0) + Math.log1p(collabWeight(key, dst)) * 2.6;
   }
   const related = item.related || [];
   for (let i = 0; i < related.length; i += 1) {
@@ -467,14 +520,15 @@ function similarForItem(item, limit) {
     bag[dst] = (bag[dst] || 0) + 1.35;
   }
   const items = mediaBundle.items || [];
+  const themeFloor = isAnimeItem(item) ? 0.28 : 0.22;
   for (let i = 0; i < items.length; i += 1) {
     const other = items[i];
     const dst = mediaKey(other);
     if (dst === key) continue;
     const tw = themeOverlap(item, other);
-    if (tw < 0.22) continue;
+    if (tw < themeFloor) continue;
     const pop = Math.log1p(other.popularity || 0) / 14;
-    bag[dst] = (bag[dst] || 0) + tw * 2.8 + pop * 0.35;
+    bag[dst] = (bag[dst] || 0) + tw * 2.8 + pop * 0.25;
   }
   return Object.keys(bag)
     .map(function (dst) {
@@ -599,7 +653,9 @@ function scoreCandidate(item) {
       });
     }
     const tw = themeOverlap(seed.item, item);
-    if (tw > 0.07) {
+    const themeFloor =
+      isAnimeItem(seed.item) && isAnimeItem(item) ? 0.18 : 0.1;
+    if (tw > themeFloor) {
       const part = tw * w * 3.5;
       themePos += part;
       whyPos.push({
@@ -622,7 +678,9 @@ function scoreCandidate(item) {
       if (part >= HARD_AVOID) hard += 1;
     }
     const tw = themeOverlap(seed.item, item);
-    if (tw > 0.11) {
+    const themeFloorNeg =
+      isAnimeItem(seed.item) && isAnimeItem(item) ? 0.2 : 0.12;
+    if (tw > themeFloorNeg) {
       const part = tw * w * 3.5;
       themeNeg += part;
       whyNeg.push({

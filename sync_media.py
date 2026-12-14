@@ -31,7 +31,7 @@ def write_js(path: Path, global_name: str, payload: dict) -> None:
     )
 
 
-def compact_collab(collab: dict, per_src: int = 24) -> dict:
+def compact_collab(collab: dict, per_src: int = 36) -> dict:
     out = {}
     for src, edges in (collab or {}).items():
         if not isinstance(edges, dict):

@@ -430,6 +430,54 @@ def is_anime_show(
     return animated and jp
 
 
+# Generic TMDB keywords that add little taste signal.
+KEYWORD_SKIP = {
+    "based on novel or book",
+    "based on comic",
+    "based on manga",
+    "based on anime",
+    "based on video game",
+    "anime",
+    "animation",
+    "tv series",
+    "television",
+    "drama",
+    "comedy",
+    "action",
+    "adventure",
+    "fantasy",
+    "science fiction",
+    "sci-fi",
+    "mystery",
+    "thriller",
+    "horror",
+    "romance",
+    "family",
+    "kids",
+    "adult animation",
+}
+
+
+def keyword_tags(keywords: list[str] | None) -> list[dict]:
+    tags: list[dict] = []
+    seen: set[str] = set()
+    for raw in keywords or []:
+        name = (raw or "").strip()
+        if not name:
+            continue
+        key = name.lower()
+        if key in KEYWORD_SKIP or key in seen:
+            continue
+        if len(name) > 40:
+            continue
+        seen.add(key)
+        # Distinctive keywords beat generic genre glue in theme scoring.
+        tags.append({"n": name.title() if name.islower() else name, "r": 78})
+        if len(tags) >= 10:
+            break
+    return tags
+
+
 def pack_tv_item(
     *,
     tv_id: int,
@@ -448,11 +496,20 @@ def pack_tv_item(
     anime: bool = False,
     origin_country: list[str] | None = None,
     original_language: str = "",
+    keywords: list[str] | None = None,
 ) -> dict:
     genres_n = normalize_genres(genres)
     if anime and "Anime" not in genres_n:
         genres_n = ["Anime"] + genres_n
     tags = super_tags(title, synopsis, genres_n)
+    # Prefer distinctive keywords; keep super-tags first.
+    have = {t["n"].lower() for t in tags}
+    for kt in keyword_tags(keywords):
+        if kt["n"].lower() in have:
+            continue
+        tags.append(kt)
+        have.add(kt["n"].lower())
+    tags = tags[:12]
     studios = [network] if network else []
     packed = {
         "id": int(tv_id),
@@ -697,8 +754,56 @@ def tmdb_pack_show(api_key: str, tv_id: int) -> tuple[dict, dict[str, float]]:
         anime=anime,
         origin_country=origin,
         original_language=original_language,
+        keywords=keywords,
     )
     return item, edges
+
+
+def prune_collab_to_catalog(
+    items: list[dict],
+    collab: dict[str, dict[str, float]],
+) -> dict[str, dict[str, float]]:
+    """Keep only in-catalog edges and soften noisy anime↔live links."""
+    catalog = {f"tv:{it['id']}" for it in items}
+    anime_keys = {f"tv:{it['id']}" for it in items if it.get("anime")}
+    pruned: dict[str, dict[str, float]] = defaultdict(dict)
+    dropped = 0
+    cross_softened = 0
+    for src, edges in collab.items():
+        if src not in catalog:
+            continue
+        src_anime = src in anime_keys
+        for dst, weight in edges.items():
+            if dst not in catalog or dst == src:
+                dropped += 1
+                continue
+            w = float(weight)
+            dst_anime = dst in anime_keys
+            # TMDB often bridges animation↔live-action weakly; keep bridge but quieter.
+            if src_anime != dst_anime:
+                w *= 0.28
+                cross_softened += 1
+            if w <= 0.05:
+                continue
+            pruned[src][dst] = pruned[src].get(dst, 0.0) + w
+    # related[] should also stay inside the catalog.
+    for item in items:
+        key = f"tv:{item['id']}"
+        keep = []
+        for rel in item.get("related") or []:
+            rid = rel.get("id")
+            if rid is None:
+                continue
+            dst = f"tv:{rid}"
+            if dst in catalog and dst != key:
+                keep.append(rel)
+        item["related"] = keep[:12]
+    print(
+        f"Pruned collab: dropped {dropped} off-catalog edges, "
+        f"softened {cross_softened} anime↔live links",
+        flush=True,
+    )
+    return {k: v for k, v in pruned.items() if v}
 
 
 def sync_tmdb(api_key: str, max_titles: int) -> tuple[list[dict], dict[str, dict[str, float]]]:
@@ -720,7 +825,7 @@ def sync_tmdb(api_key: str, max_titles: int) -> tuple[list[dict], dict[str, dict
             collab[dst][src] = collab[dst].get(src, 0.0) + weight * 0.65
         time.sleep(0.22)
     items.sort(key=lambda row: (-row["popularity"], -row["score"], row["title"]))
-    return items, {k: v for k, v in collab.items() if v}
+    return items, prune_collab_to_catalog(items, collab)
 
 
 # --- TVMaze fallback -----------------------------------------------------------
@@ -829,10 +934,13 @@ def sync_tvmaze(max_titles: int) -> tuple[list[dict], dict[str, dict[str, float]
     return items, {k: v for k, v in collab.items() if v}
 
 
-def compact_collab(collab: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
+def compact_collab(
+    collab: dict[str, dict[str, float]],
+    per_src: int = 36,
+) -> dict[str, dict[str, float]]:
     out: dict[str, dict[str, float]] = {}
     for src, edges in collab.items():
-        ranked = sorted(edges.items(), key=lambda kv: -kv[1])[:24]
+        ranked = sorted(edges.items(), key=lambda kv: -kv[1])[:per_src]
         if ranked:
             out[src] = {dst: round(w, 2) for dst, w in ranked}
     return out
