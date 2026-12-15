@@ -6,7 +6,7 @@ set; otherwise falls back to TVMaze (no key).
 
   set TMDB_API_KEY=...
   python sync_tmdb_tv.py
-  python sync_tmdb_tv.py --max 1200
+  python sync_tmdb_tv.py --max 2000
 
 Writes:
   media_tv.json          — intermediate items + edges
@@ -1286,7 +1286,7 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
         time.sleep(0.2)
 
     # 2) Currently popular + trending + on the air.
-    for page in range(1, 26):
+    for page in range(1, 41):
         if len(seen) >= max_titles * 2:
             break
         print(f"TMDB popular page {page}…", flush=True)
@@ -1294,20 +1294,20 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
         add_page(data.get("results") or [])
         time.sleep(0.22)
 
-    for page in range(1, 6):
+    for page in range(1, 10):
         print(f"TMDB trending week page {page}…", flush=True)
         data = tmdb_get_soft("/trending/tv/week", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
         time.sleep(0.22)
 
-    for page in range(1, 8):
+    for page in range(1, 12):
         print(f"TMDB on_the_air page {page}…", flush=True)
         data = tmdb_get_soft("/tv/on_the_air", api_key, {"page": page, "language": "en-US"})
         add_page(data.get("results") or [])
         time.sleep(0.22)
 
     # 3) All-time / highly voted (keeps finished prestige shows).
-    for page in range(1, 16):
+    for page in range(1, 25):
         if len(seen) >= max_titles * 2:
             break
         print(f"TMDB top_rated page {page}…", flush=True)
@@ -1320,7 +1320,7 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
 
     for genre_id in TMDB_DISCOVER_GENRES:
         for sort_by in ("popularity.desc", "vote_count.desc"):
-            pages = 6 if genre_id in (18, 35, 10764, 80) else 4
+            pages = 8 if genre_id in (18, 35, 10764, 80, 10765) else 5
             for page in range(1, pages + 1):
                 if len(seen) >= max_titles * 2:
                     break
@@ -1341,7 +1341,7 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
 
     # Japanese animation / anime (same collab graph as live-action TV).
     for sort_by in ("popularity.desc", "vote_count.desc", "first_air_date.desc"):
-        pages = 20 if sort_by != "first_air_date.desc" else 12
+        pages = 30 if sort_by != "first_air_date.desc" else 18
         for page in range(1, pages + 1):
             if len(seen) >= max_titles * 3:
                 break
@@ -1748,7 +1748,7 @@ def write_js(path: Path, global_name: str, payload: dict) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync unified TV+anime catalog for Whisper Taste.")
-    parser.add_argument("--max", type=int, default=1500, help="Max titles to keep.")
+    parser.add_argument("--max", type=int, default=2000, help="Max titles to keep.")
     parser.add_argument("--out", type=Path, default=ROOT / "media_tv.json")
     parser.add_argument("--out-js", type=Path, default=ROOT / "media.js")
     parser.add_argument("--out-json", type=Path, default=ROOT / "media.json")
