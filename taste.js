@@ -1253,54 +1253,73 @@ function moldBreakers(limit, excludeKeys) {
   const vibeProfile = userVibeProfile();
   const mediumWant = dominantSeedMedium();
   const items = mediaBundle.items || [];
-  const scored = [];
 
+  // Cheap first pass: personal prediction only, then inspect the top pool.
+  const predPool = [];
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     const key = mediaKey(item);
     if (blocked[key] || ratingOf(key) || isAvoided(key)) continue;
-
     const pred = predictFromBeta(model.beta, item);
-    if (pred < 7.0) continue;
+    if (pred < 6.4) continue;
     const confidence = predictionConfidence(model, item);
-    if (confidence.pct < 40) continue;
+    if (confidence.pct < 32) continue;
+    predPool.push({
+      item: item,
+      key: key,
+      pred: pred,
+      predRounded: Math.round(pred * 10) / 10,
+      confidence: confidence.pct,
+    });
+  }
+  predPool.sort(function (a, b) {
+    return b.pred - a.pred;
+  });
+  const shortlist = predPool.slice(0, 120);
+  const scored = [];
 
-    const safe = scoreCandidate(item, vibeProfile);
+  for (let i = 0; i < shortlist.length; i += 1) {
+    const row = shortlist[i];
+    const safe = scoreCandidate(row.item, vibeProfile);
     if (safe && safe.hard) continue;
     const safeScore = safe ? safe.score : 0;
     const collab = safe ? safe.collab || 0 : 0;
     const theme = safe ? safe.theme || 0 : 0;
     const vibe = safe ? safe.vibe || 0 : 0;
 
-    // Must look weak on the normal recommender, or only survive on soft genre glue.
+    // Skip titles the main recommender already loves.
+    if (safe && safeScore >= 3.2 && (collab >= 0.85 || vibe >= 0.45)) continue;
+
+    // Prefer a gap: model likes it more than the usual path implies.
+    const gap = row.pred / 10 - Math.max(0, safeScore) / 6;
     const unconventional =
       !safe ||
-      safeScore < 1.15 ||
-      (collab < 0.35 && theme < 0.9 && vibe < 0.35);
+      safeScore < 2.2 ||
+      gap >= 0.35 ||
+      (collab < 0.55 && theme < 1.4);
     if (!unconventional) continue;
-    // If it's already a strong safe pick, leave it for the main list.
-    if (safe && safeScore >= 2.4 && collab >= 0.6) continue;
 
     const crossMedium =
-      (mediumWant === "anime" && !isAnimeItem(item)) ||
-      (mediumWant === "live" && isAnimeItem(item));
-    const underRadar = (item.popularity || 0) < 12000;
-    const popNorm = Math.min(1, Math.log1p(item.popularity || 0) / 12);
+      (mediumWant === "anime" && !isAnimeItem(row.item)) ||
+      (mediumWant === "live" && isAnimeItem(row.item));
+    const underRadar = (row.item.popularity || 0) < 14000;
+    const popNorm = Math.min(1, Math.log1p(row.item.popularity || 0) / 12);
     const mold =
-      pred * 1.15 +
-      confidence.pct / 100 -
-      Math.max(0, safeScore) * 0.55 +
-      (crossMedium ? 0.45 : 0) +
-      (underRadar ? 0.35 : 0) -
-      popNorm * 0.25;
+      row.pred * 1.2 +
+      row.confidence / 90 +
+      gap * 1.4 -
+      Math.max(0, safeScore) * 0.35 +
+      (crossMedium ? 0.55 : 0) +
+      (underRadar ? 0.4 : 0) -
+      popNorm * 0.2;
 
     scored.push({
-      item: item,
-      key: key,
+      item: row.item,
+      key: row.key,
       score: mold,
-      pred: pred,
-      predRounded: Math.round(pred * 10) / 10,
-      confidence: confidence.pct,
+      pred: row.pred,
+      predRounded: row.predRounded,
+      confidence: row.confidence,
       safeScore: safeScore,
       crossMedium: crossMedium,
       underRadar: underRadar,
@@ -1312,7 +1331,6 @@ function moldBreakers(limit, excludeKeys) {
     return (b.pred || 0) - (a.pred || 0);
   });
 
-  // Light diversity so mold breakers aren't one franchise/vibe cluster.
   const picked = [];
   const vibeCounts = {};
   const franchiseSeen = {};
@@ -1844,17 +1862,31 @@ function renderQueue() {
   }
 
   if (!moldRoot || !moldSection) return;
+  // Always reveal the section once the user has ratings, so it isn't invisible when empty.
+  moldSection.hidden = false;
   const exclude = {};
   for (let i = 0; i < recs.length; i += 1) exclude[recs[i].key] = true;
-  const molds = moldBreakers(18, exclude).filter(function (row) {
-    return matchesQueueFilters(row.item);
-  }).slice(0, 12);
-  if (!molds.length) return;
-  moldSection.hidden = false;
+  let molds = [];
+  try {
+    molds = moldBreakers(24, exclude).filter(function (row) {
+      return matchesQueueFilters(row.item);
+    }).slice(0, 12);
+  } catch (err) {
+    console.warn("moldBreakers failed", err);
+    molds = [];
+  }
+  if (!molds.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent =
+      "No mold breakers right now — try rating a few more outside your usual lane.";
+    moldRoot.append(empty);
+    return;
+  }
   for (let i = 0; i < molds.length; i += 1) {
     moldRoot.append(
       cardFor(molds[i].item, {
-        score: molds[i].score,
+        scoreDisplay: molds[i].predRounded,
         reason: moldBreakerReason(molds[i]),
         onRate: renderQueue,
       })
