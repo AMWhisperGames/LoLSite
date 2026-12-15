@@ -202,6 +202,38 @@ MUST_INCLUDE_IDS = [
     217766,  # Zom 100
     207332,  # Sakamoto Days
     204635,  # Orb: On the Movements of the Earth
+    # Conspiracy / cult / power-doc cluster (The Family and neighbors).
+    91505,  # The Family (2019 Netflix)
+    87571,  # The Cult of The Family
+    77601,  # Wild Wild Country
+    202880,  # Keep Sweet: Pray and Obey
+    68901,  # Leah Remini: Scientology and the Aftermath
+    26101,  # The Keepers
+    119761,  # Q: Into the Storm
+    230043,  # How to Become a Cult Leader
+    220229,  # Waco: American Apocalypse
+    236406,  # Escaping Twin Flames
+    233811,  # Desperately Seeking Soulmate: Escaping Twin Flames Universe
+    49920,  # The Vow
+    111647,  # Seduced: Inside the NXIVM Cult
+    131295,  # LuLaRich
+    113678,  # Heaven's Gate: The Cult of Cults
+    83737,  # Jonestown: Terror in the Jungle
+    226751,  # Shiny Happy People
+    208720,  # Sins of Our Mother
+    253384,  # Dancing for the Devil: The 7M TikTok Cult
+    79775,  # Cults and Extreme Belief
+    316898,  # Trust Me: The False Prophet
+    103506,  # Jeffrey Epstein: Filthy Rich
+    98762,  # Who Killed Malcolm X?
+    73581,  # Wormwood
+    23747,  # Conspiracy Theory with Jesse Ventura
+    86259,  # Hellier
+    101359,  # The Secret of Skinwalker Ranch
+    79649,  # Project Blue Book
+    32608,  # Ancient Aliens
+    105177,  # Unsolved Mysteries (2020)
+    64464,  # 11.22.63
 ]
 MUST_INCLUDE_QUERIES = [
     "Culinary Class Wars",
@@ -291,6 +323,35 @@ MUST_INCLUDE_QUERIES = [
     "Erased",
     "Parasyte",
     "Monster",
+    # Conspiracy / cult docs — distinctive queries (avoid generic “The Family”).
+    "Wild Wild Country",
+    "Keep Sweet: Pray and Obey",
+    "Leah Remini: Scientology and the Aftermath",
+    "The Keepers",
+    "Q: Into the Storm",
+    "How to Become a Cult Leader",
+    "Waco: American Apocalypse",
+    "Escaping Twin Flames",
+    "The Vow",
+    "Seduced: Inside the NXIVM Cult",
+    "LuLaRich",
+    "Heaven's Gate: The Cult of Cults",
+    "Jonestown: Terror in the Jungle",
+    "Shiny Happy People",
+    "Sins of Our Mother",
+    "Dancing for the Devil: The 7M TikTok Cult",
+    "Cults and Extreme Belief",
+    "Trust Me: The False Prophet",
+    "Jeffrey Epstein: Filthy Rich",
+    "Who Killed Malcolm X?",
+    "Wormwood",
+    "Conspiracy Theory with Jesse Ventura",
+    "Hellier",
+    "The Secret of Skinwalker Ranch",
+    "Project Blue Book",
+    "Unsolved Mysteries",
+    "11.22.63",
+    "The Cult of The Family",
 ]
 
 GENRE_MAP = {
@@ -1106,7 +1167,7 @@ def tmdb_collect_ids(api_key: str, max_titles: int) -> list[int]:
     for tid in MUST_INCLUDE_IDS:
         add_id(int(tid), pin=True)
     for query in MUST_INCLUDE_QUERIES:
-        print(f"TMDB search seed “{query}”…", flush=True)
+        print(f"TMDB search seed '{query}'...", flush=True)
         data = tmdb_get(
             "/search/tv",
             api_key,
@@ -1373,7 +1434,7 @@ def prune_collab_to_catalog(
         item["related"] = keep[:12]
     print(
         f"Pruned collab: dropped {dropped} off-catalog, "
-        f"softened {cross_softened} anime↔live + {vibe_softened} vibe-clash, "
+        f"softened {cross_softened} anime/live + {vibe_softened} vibe-clash, "
         f"dropped {similar_dropped} similar-only clashes",
         flush=True,
     )
