@@ -1236,6 +1236,105 @@ function recommendations(limit) {
   return mmrSelect(pool, limit || 24);
 }
 
+function moldBreakerReason(row) {
+  const bits = [];
+  if (row.predRounded != null) bits.push("model " + row.predRounded.toFixed(1) + "/10");
+  if (row.confidence != null) bits.push(row.confidence + "% conf");
+  if (row.safeScore != null && row.safeScore < 0.8) bits.push("off the usual path");
+  if (row.crossMedium) bits.push("cross-medium");
+  if (row.underRadar) bits.push("under the radar");
+  return bits.length ? bits.join(" · ") : "Unexpected match for your taste";
+}
+
+function moldBreakers(limit, excludeKeys) {
+  const blocked = excludeKeys || {};
+  const model = fitRatingRegression();
+  if (!model.ready) return [];
+  const vibeProfile = userVibeProfile();
+  const mediumWant = dominantSeedMedium();
+  const items = mediaBundle.items || [];
+  const scored = [];
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const key = mediaKey(item);
+    if (blocked[key] || ratingOf(key) || isAvoided(key)) continue;
+
+    const pred = predictFromBeta(model.beta, item);
+    if (pred < 7.0) continue;
+    const confidence = predictionConfidence(model, item);
+    if (confidence.pct < 40) continue;
+
+    const safe = scoreCandidate(item, vibeProfile);
+    if (safe && safe.hard) continue;
+    const safeScore = safe ? safe.score : 0;
+    const collab = safe ? safe.collab || 0 : 0;
+    const theme = safe ? safe.theme || 0 : 0;
+    const vibe = safe ? safe.vibe || 0 : 0;
+
+    // Must look weak on the normal recommender, or only survive on soft genre glue.
+    const unconventional =
+      !safe ||
+      safeScore < 1.15 ||
+      (collab < 0.35 && theme < 0.9 && vibe < 0.35);
+    if (!unconventional) continue;
+    // If it's already a strong safe pick, leave it for the main list.
+    if (safe && safeScore >= 2.4 && collab >= 0.6) continue;
+
+    const crossMedium =
+      (mediumWant === "anime" && !isAnimeItem(item)) ||
+      (mediumWant === "live" && isAnimeItem(item));
+    const underRadar = (item.popularity || 0) < 12000;
+    const popNorm = Math.min(1, Math.log1p(item.popularity || 0) / 12);
+    const mold =
+      pred * 1.15 +
+      confidence.pct / 100 -
+      Math.max(0, safeScore) * 0.55 +
+      (crossMedium ? 0.45 : 0) +
+      (underRadar ? 0.35 : 0) -
+      popNorm * 0.25;
+
+    scored.push({
+      item: item,
+      key: key,
+      score: mold,
+      pred: pred,
+      predRounded: Math.round(pred * 10) / 10,
+      confidence: confidence.pct,
+      safeScore: safeScore,
+      crossMedium: crossMedium,
+      underRadar: underRadar,
+    });
+  }
+
+  scored.sort(function (a, b) {
+    if (b.score !== a.score) return b.score - a.score;
+    return (b.pred || 0) - (a.pred || 0);
+  });
+
+  // Light diversity so mold breakers aren't one franchise/vibe cluster.
+  const picked = [];
+  const vibeCounts = {};
+  const franchiseSeen = {};
+  for (let i = 0; i < scored.length && picked.length < (limit || 12); i += 1) {
+    const row = scored[i];
+    const fk = franchiseKey(row.item);
+    if (franchiseSeen[fk]) continue;
+    const vibes = itemVibes(row.item);
+    let crowded = false;
+    for (let v = 0; v < vibes.length; v += 1) {
+      if ((vibeCounts[vibes[v]] || 0) >= 3) crowded = true;
+    }
+    if (crowded) continue;
+    picked.push(row);
+    franchiseSeen[fk] = true;
+    for (let v = 0; v < vibes.length; v += 1) {
+      vibeCounts[vibes[v]] = (vibeCounts[vibes[v]] || 0) + 1;
+    }
+  }
+  return picked;
+}
+
 function formatScore(n) {
   const abs = Math.abs(n).toFixed(1);
   return (n >= 0 ? "+" : "−") + abs;
@@ -1653,6 +1752,8 @@ function renderQueue() {
   const recRoot = document.getElementById("taste-recs");
   const seedRoot = document.getElementById("taste-seeds");
   const seedSection = document.getElementById("taste-seeds-section");
+  const moldRoot = document.getElementById("taste-mold");
+  const moldSection = document.getElementById("taste-mold-section");
   const hint = document.getElementById("taste-empty-hint");
   if (!recRoot || !seedRoot) return;
 
@@ -1669,6 +1770,9 @@ function renderQueue() {
     seedCount += 1;
   }
   if (seedSection) seedSection.hidden = !pos.length;
+
+  if (moldRoot) moldRoot.innerHTML = "";
+  if (moldSection) moldSection.hidden = true;
 
   recRoot.innerHTML = "";
   const filteredEmpty = document.createElement("p");
@@ -1727,13 +1831,31 @@ function renderQueue() {
   if (hint) hint.hidden = true;
   if (!recs.length) {
     recRoot.append(filteredEmpty);
-    return;
+  } else {
+    for (let i = 0; i < recs.length; i += 1) {
+      recRoot.append(
+        cardFor(recs[i].item, {
+          score: recs[i].score,
+          reason: reasonLine(recs[i]),
+          onRate: renderQueue,
+        })
+      );
+    }
   }
-  for (let i = 0; i < recs.length; i += 1) {
-    recRoot.append(
-      cardFor(recs[i].item, {
-        score: recs[i].score,
-        reason: reasonLine(recs[i]),
+
+  if (!moldRoot || !moldSection) return;
+  const exclude = {};
+  for (let i = 0; i < recs.length; i += 1) exclude[recs[i].key] = true;
+  const molds = moldBreakers(18, exclude).filter(function (row) {
+    return matchesQueueFilters(row.item);
+  }).slice(0, 12);
+  if (!molds.length) return;
+  moldSection.hidden = false;
+  for (let i = 0; i < molds.length; i += 1) {
+    moldRoot.append(
+      cardFor(molds[i].item, {
+        score: molds[i].score,
+        reason: moldBreakerReason(molds[i]),
         onRate: renderQueue,
       })
     );
