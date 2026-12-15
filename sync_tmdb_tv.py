@@ -234,6 +234,108 @@ MUST_INCLUDE_IDS = [
     32608,  # Ancient Aliens
     105177,  # Unsolved Mysteries (2020)
     64464,  # 11.22.63
+    # Overgeared (2026) + related VRMMO / progression / crafting cluster.
+    324502,  # Overgeared
+    205050,  # Shangri-La Frontier
+    60846,  # Log Horizon
+    127532,  # Solo Leveling
+    45782,  # Sword Art Online
+    96402,  # BOFURI: I Don't Want to Get Hurt, so I'll Max Out My ...
+    83095,  # The Rising of the Shield Hero
+    82684,  # That Time I Got Reincarnated as a Slime
+    62745,  # Is It Wrong to Try to Pick Up Girls in a Dungeon?
+    64196,  # Overlord
+    119495,  # The Eminence in Shadow
+    65942,  # Re:ZERO -Starting Life in Another World-
+    60808,  # No Game No Life
+    65369,  # Grimgar of Fantasy and Ash
+    93256,  # Cautious Hero: The Hero Is Overpowered but Overly Cau...
+    65844,  # KONOSUBA - God's blessing on this wonderful world!
+    123525,  # The Faraway Paladin
+    99618,  # So I'm a Spider, So What?
+    86034,  # Arifureta: From Commonplace to World's Strongest
+    197848,  # The Unwanted Undead Adventurer
+    82591,  # Goblin Slayer
+    207784,  # Delicious in Dungeon
+    313346,  # The Laid-Off Cheat-Granting Mage Enjoys a Second Leas...
+    333800,  # .hack SIGN
+    43167,  # Accel World
+    94649,  # Infinite Dendrogram
+    45125,  # Btooom!
+    60654,  # Magi
+    200750,  # The Legendary Hero Is Dead!
+    91768,  # Ascendance of a Bookworm
+    86031,  # Dr. STONE
+    209867,  # Frieren: Beyond Journey's End
+    88803,  # Vinland Saga
+    46298,  # Hunter x Hunter
+    31911,  # Fullmetal Alchemist: Brotherhood
+    46260,  # Naruto
+    30984,  # Bleach
+    37854,  # One Piece
+    65930,  # My Hero Academia
+    95479,  # JUJUTSU KAISEN
+    85937,  # Demon Slayer: Kimetsu no Yaiba
+    1429,  # Attack on Titan
+    114410,  # Chainsaw Man
+    207468,  # Kaiju No. 8
+    204832,  # MASHLE: MAGIC AND MUSCLES
+    73223,  # Black Clover
+    46261,  # Fairy Tail
+    220542,  # The Apothecary Diaries
+    72517,  # Classroom of the Elite
+    94664,  # Mushoku Tensei: Jobless Reincarnation
+    258580,  # The Most Notorious 'Talker' Runs the World's Greatest...
+    293489,  # The Ogre's Bride
+    296437,  # The Frontier Lord Begins with Zero Subjects
+    97421,  # Dirty Pair Flash
+    62913,  # 3x3 Eyes
+    298994,  # The Villager of Level 999
+    46390,  # Ghost Sweeper Mikami
+    229609,  # My Daughter Left the Nest and Returned an S-Rank Adve...
+    214310,  # The Weakest Tamer Began a Journey to Pick Up Trash
+    61445,  # Rage of Bahamut
+    15130,  # Monster Rancher
+    37264,  # Birdy the Mighty: Decode
+    26318,  # Slayers
+    27647,  # Read or Die the TV
+    92592,  # BNA
+    31700,  # Jyu-Oh-Sei
+    71360,  # Yu-Gi-Oh! VRAINS
+    37858,  # Fate/stay night
+    20695,  # Yu-Gi-Oh! 5D's
+    35508,  # Reign: The Conqueror
+    130996,  # The Tatami Time Machine Blues
+    37392,  # Arcadia of My Youth: Endless Orbit SSX
+    154524,  # Urusei Yatsura
+    303460,  # The Strongest Job Is Apparently Not a Hero or a Sage,...
+    42676,  # s-CRY-ed
+    36089,  # The Legend of the Legendary Heroes
+    62430,  # The Heroic Legend of Arslan
+    288589,  # Easygoing Territory Defense by the Optimistic Lord
+    249882,  # ZENSHU
+    42501,  # Bodacious Space Pirates
+    43231,  # Kinnikuman
+    12971,  # Dragon Ball Z
+    45854,  # Yu-Gi-Oh! Zexal
+    138190,  # The Orbital Children
+    209604,  # Tearmoon Empire
+    210181,  # Synduality Noir
+    60842,  # Mekakucity Actors
+    31679,  # Last Exile
+    80020,  # Super Dragon Ball Heroes
+    232926,  # 7th Time Loop: The Villainess Enjoys a Carefree Life ...
+    1041,  # Noir
+    27660,  # Legend of the Galactic Heroes
+    8880,  # Space Cobra
+    249964,  # I May Be a Guild Receptionist, but I'll Solo Any Boss...
+    48623,  # Hakkenden: Eight Dogs of the East
+    222625,  # Atelier Ryza: Ever Darkness & the Secret Hideout the ...
+    258055,  # Once Upon a Witch's Death
+    138441,  # Ya Boy Kongming!
+    248947,  # FAIRY TAIL 100 YEARS QUEST
+    35753,  # The Familiar of Zero
+    220779,  # The Great Cleric
 ]
 MUST_INCLUDE_QUERIES = [
     "Culinary Class Wars",
@@ -352,6 +454,11 @@ MUST_INCLUDE_QUERIES = [
     "Unsolved Mysteries",
     "11.22.63",
     "The Cult of The Family",
+    "Overgeared",
+    "Shangri-La Frontier",
+    "Log Horizon",
+    "BOFURI",
+    "The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life",
 ]
 
 GENRE_MAP = {
@@ -1641,7 +1748,7 @@ def write_js(path: Path, global_name: str, payload: dict) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync unified TV+anime catalog for Whisper Taste.")
-    parser.add_argument("--max", type=int, default=1400, help="Max titles to keep.")
+    parser.add_argument("--max", type=int, default=1500, help="Max titles to keep.")
     parser.add_argument("--out", type=Path, default=ROOT / "media_tv.json")
     parser.add_argument("--out-js", type=Path, default=ROOT / "media.js")
     parser.add_argument("--out-json", type=Path, default=ROOT / "media.json")
