@@ -66,7 +66,103 @@ let queueSearch = "";
 let listFilter = "all";
 let hideRated = false;
 let ratingRefreshTimer = 0;
+let recEngine = "classic";
 const FACET_OPTIONS = ["All", "Anime", "Live"];
+const ENGINE_STORAGE = "whisper.taste.engine";
+const REC_ENGINES = [
+  {
+    id: "classic",
+    label: "Classic",
+    blurb: "Default blend of collab edges, vibes, and themes.",
+  },
+  {
+    id: "vibe",
+    label: "Vibe-first",
+    blurb: "Leans on tone/vibe profile; softer collab influence.",
+  },
+  {
+    id: "collab",
+    label: "Also-liked",
+    blurb: "Follows TMDB neighbor graph hardest; themes secondary.",
+  },
+  {
+    id: "themes",
+    label: "Themes",
+    blurb: "Keyword/genre overlap first — thriller, psych, horror, etc.",
+  },
+  {
+    id: "ridge",
+    label: "Predicted",
+    blurb: "Ranks by your personal rating regression model.",
+  },
+];
+
+function engineById(id) {
+  for (let i = 0; i < REC_ENGINES.length; i += 1) {
+    if (REC_ENGINES[i].id === id) return REC_ENGINES[i];
+  }
+  return REC_ENGINES[0];
+}
+
+function loadRecEngine() {
+  try {
+    const raw = localStorage.getItem(ENGINE_STORAGE) || "classic";
+    return engineById(raw).id;
+  } catch (err) {
+    return "classic";
+  }
+}
+
+function saveRecEngine(id) {
+  recEngine = engineById(id).id;
+  try {
+    localStorage.setItem(ENGINE_STORAGE, recEngine);
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+function engineWeightConfig(id) {
+  const engine = id || recEngine;
+  if (engine === "vibe") {
+    return {
+      wCollab: 0.45,
+      wTheme: 0.55,
+      wVibe: 2.55,
+      wPop: 0.18,
+      gate: "vibe",
+      vibeMul: 4.2,
+    };
+  }
+  if (engine === "collab") {
+    return {
+      wCollab: 2.35,
+      wTheme: 0.35,
+      wVibe: 0.35,
+      wPop: 0.22,
+      gate: "collab",
+      vibeMul: 2.2,
+    };
+  }
+  if (engine === "themes") {
+    return {
+      wCollab: 0.4,
+      wTheme: 2.05,
+      wVibe: 0.85,
+      wPop: 0.18,
+      gate: "theme",
+      vibeMul: 2.6,
+    };
+  }
+  return {
+    wCollab: W_COLLAB,
+    wTheme: W_THEME,
+    wVibe: W_VIBE,
+    wPop: W_POP,
+    gate: "classic",
+    vibeMul: 3.2,
+  };
+}
 
 function mediaKey(item) {
   return item.kind + ":" + item.id;
@@ -1021,7 +1117,7 @@ function similarCarousel(item) {
   return section;
 }
 
-function scoreCandidate(item, vibeProfile) {
+function scoreCandidate(item, vibeProfile, engineId) {
   const key = mediaKey(item);
   if (ratingOf(key) || isAvoided(key)) return null;
 
@@ -1029,6 +1125,7 @@ function scoreCandidate(item, vibeProfile) {
   const neg = negatives();
   if (!pos.length && !neg.length) return null;
 
+  const cfg = engineWeightConfig(engineId || recEngine);
   const profile = vibeProfile || userVibeProfile();
   let collabPos = 0;
   let collabNeg = 0;
@@ -1071,13 +1168,21 @@ function scoreCandidate(item, vibeProfile) {
     }
     const tw = themeOverlap(seed.item, item);
     const themeFloor =
-      isAnimeItem(seed.item) && isAnimeItem(item) ? 0.18 : 0.1;
+      isAnimeItem(seed.item) && isAnimeItem(item)
+        ? cfg.gate === "theme"
+          ? 0.12
+          : 0.18
+        : cfg.gate === "theme"
+          ? 0.07
+          : 0.1;
     if (tw > themeFloor) {
-      let part = tw * w * 3.5;
+      let part = tw * w * (cfg.gate === "theme" ? 4.4 : 3.5);
       // Gate genre-only false friends when vibe does not agree.
       const seedVibe = bagDot(vibeVector(seed.item), vibeVector(item));
-      if (seedVibe < 0.15 && vibePos < 0.18) part *= 0.28;
-      else if (seedVibe < 0.25 && vibePos < 0.25) part *= 0.55;
+      if (cfg.gate !== "theme") {
+        if (seedVibe < 0.15 && vibePos < 0.18) part *= 0.28;
+        else if (seedVibe < 0.25 && vibePos < 0.25) part *= 0.55;
+      }
       themePos += part;
       if (part > 0.08) {
         whyPos.push({
@@ -1127,8 +1232,8 @@ function scoreCandidate(item, vibeProfile) {
 
   const collabNet = collabPos - collabNeg;
   const themeNet = themePos - themeNeg;
-  const signal = Math.max(0, collabNet) + Math.max(0, vibeNet) * 2.2;
-  let popMul = W_POP;
+  const signal = Math.max(0, collabNet) + Math.max(0, vibeNet) * 2.2 + Math.max(0, themeNet) * 0.35;
+  let popMul = cfg.wPop;
   // Soft anti-sludge: popularity alone should not surface titles.
   if (signal < 0.35) popMul *= 0.25;
   else if (signal < 0.8) popMul *= 0.55;
@@ -1145,15 +1250,21 @@ function scoreCandidate(item, vibeProfile) {
     ((item.score || 50) / 100) *
     voteTrust;
 
-  // Prefer collab OR strong vibe; pure soft-genre + pop rarely survives.
-  if (collabNet < 0.12 && vibeNet < 0.16 && themeNet < 0.55) {
+  // Engine-specific survival gates.
+  if (cfg.gate === "collab") {
+    if (collabNet < 0.18) return null;
+  } else if (cfg.gate === "vibe") {
+    if (vibeNet < 0.12 && collabNet < 0.2) return null;
+  } else if (cfg.gate === "theme") {
+    if (themeNet < 0.28 && vibeNet < 0.14) return null;
+  } else if (collabNet < 0.12 && vibeNet < 0.16 && themeNet < 0.55) {
     return null;
   }
 
   const score =
-    W_COLLAB * collabNet +
-    W_THEME * themeNet +
-    W_VIBE * vibeNet * 3.2 +
+    cfg.wCollab * collabNet +
+    cfg.wTheme * themeNet +
+    cfg.wVibe * vibeNet * cfg.vibeMul +
     pop -
     hard * 2.5 -
     typePenalty;
@@ -1172,6 +1283,7 @@ function scoreCandidate(item, vibeProfile) {
     collab: collabNet,
     theme: themeNet,
     vibe: vibeNet,
+    engine: cfg.gate === "classic" ? "classic" : engineId || recEngine,
     whyPos: whyPos.slice(0, 3),
     whyNeg: whyNeg.slice(0, 2),
     hard: hard > 0,
@@ -1219,12 +1331,65 @@ function mmrSelect(scored, limit) {
   return picked;
 }
 
-function recommendations(limit) {
+function recommendationsRidge(limit) {
+  const model = fitRatingRegression();
+  if (!model.ready) {
+    // Fall back to classic until the user has enough ratings.
+    return recommendationsForEngine("classic", limit);
+  }
+  const items = mediaBundle.items || [];
+  const scored = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const key = mediaKey(item);
+    if (ratingOf(key) || isAvoided(key)) continue;
+    const pred = predictFromBeta(model.beta, item);
+    if (pred < 5.6) continue;
+    const confidence = predictionConfidence(model, item);
+    if (confidence.pct < 28) continue;
+    const showType = String(item.type || "");
+    let typePenalty = 0;
+    if (/^(News|Talk|Talk Show)$/i.test(showType)) typePenalty = 0.8;
+    else if (/^Reality$/i.test(showType)) typePenalty = 0.35;
+    const score = pred + confidence.pct / 50 - typePenalty;
+    scored.push({
+      item: item,
+      key: key,
+      score: score,
+      collab: 0,
+      theme: 0,
+      vibe: 0,
+      pred: pred,
+      predRounded: Math.round(pred * 10) / 10,
+      confidence: confidence.pct,
+      engine: "ridge",
+      whyPos: [
+        {
+          kind: "ridge",
+          weight: pred,
+          pred: Math.round(pred * 10) / 10,
+          confidence: confidence.pct,
+        },
+      ],
+      whyNeg: [],
+      hard: false,
+    });
+  }
+  scored.sort(function (a, b) {
+    if (b.score !== a.score) return b.score - a.score;
+    return (b.pred || 0) - (a.pred || 0);
+  });
+  return mmrSelect(scored.slice(0, Math.max((limit || 24) * 3, 60)), limit || 24);
+}
+
+function recommendationsForEngine(engineId, limit) {
+  const engine = engineById(engineId).id;
+  if (engine === "ridge") return recommendationsRidge(limit);
   const items = mediaBundle.items || [];
   const vibeProfile = userVibeProfile();
   const scored = [];
   for (let i = 0; i < items.length; i += 1) {
-    const row = scoreCandidate(items[i], vibeProfile);
+    const row = scoreCandidate(items[i], vibeProfile, engine);
     if (!row || row.hard) continue;
     if (row.score <= 0.15) continue;
     scored.push(row);
@@ -1234,6 +1399,10 @@ function recommendations(limit) {
   });
   const pool = scored.slice(0, Math.max((limit || 24) * 4, 48));
   return mmrSelect(pool, limit || 24);
+}
+
+function recommendations(limit) {
+  return recommendationsForEngine(recEngine, limit);
 }
 
 function moldBreakerReason(row) {
@@ -1362,7 +1531,14 @@ function reasonLine(row) {
   const bits = [];
   for (let i = 0; i < (row.whyPos || []).length; i += 1) {
     const why = row.whyPos[i];
-    if (why.kind === "vibe" && why.vibes && why.vibes.length) {
+    if (why.kind === "ridge") {
+      bits.push(
+        "predicted " +
+          (why.pred != null ? why.pred.toFixed(1) : "?") +
+          "/10" +
+          (why.confidence != null ? " · " + why.confidence + "% conf" : "")
+      );
+    } else if (why.kind === "vibe" && why.vibes && why.vibes.length) {
       bits.push(why.vibes.slice(0, 2).join(", "));
     } else if (why.kind === "collab") bits.push(why.seed);
     else if (why.themes && why.themes.length) bits.push(why.themes.slice(0, 2).join(", "));
@@ -1374,7 +1550,8 @@ function reasonLine(row) {
     }
   }
   if (!bits.length) return "";
-  return "Because of " + bits.slice(0, 2).join(" · ");
+  const prefix = row.engine && row.engine !== "classic" ? engineById(row.engine).label + " · " : "";
+  return prefix + "Because of " + bits.slice(0, 2).join(" · ");
 }
 
 function renderStats() {
@@ -1914,7 +2091,31 @@ function matchesQueueFilters(item) {
   return true;
 }
 
+function renderEngineFilters() {
+  const root = document.getElementById("taste-engine-chips");
+  const blurb = document.getElementById("taste-engine-blurb");
+  if (!root) return;
+  root.setAttribute("aria-label", "Recommendation engine");
+  root.innerHTML = "";
+  for (let i = 0; i < REC_ENGINES.length; i += 1) {
+    const engine = REC_ENGINES[i];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = engine.label;
+    btn.title = engine.blurb;
+    btn.classList.toggle("active", engine.id === recEngine);
+    btn.addEventListener("click", function () {
+      if (recEngine === engine.id) return;
+      saveRecEngine(engine.id);
+      renderQueue();
+    });
+    root.append(btn);
+  }
+  if (blurb) blurb.textContent = engineById(recEngine).blurb;
+}
+
 function renderQueueFilters() {
+  renderEngineFilters();
   const kindRoot = document.getElementById("taste-queue-kind-chips");
   if (kindRoot) {
     kindRoot.setAttribute("aria-label", "Catalog");
@@ -2645,6 +2846,7 @@ function bootTaste(page) {
   libraryFacet = "All";
   queueFacet = "All";
   queueGenre = "All";
+  recEngine = loadRecEngine();
   try {
     hideRated = localStorage.getItem("whisper.taste.hideRated") === "1";
   } catch (err) {
