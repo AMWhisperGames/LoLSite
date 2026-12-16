@@ -63,9 +63,6 @@ let librarySearch = "";
 let queueFacet = "All";
 let queueGenre = "All";
 let queueSearch = "";
-let hateFacet = "All";
-let hateGenre = "All";
-let hateSearch = "";
 let listFilter = "all";
 let hideRated = false;
 let ratingRefreshTimer = 0;
@@ -1408,205 +1405,6 @@ function recommendations(limit) {
   return recommendationsForEngine(recEngine, limit);
 }
 
-function scoreHateCandidate(item, vibeProfile, model, pos, neg) {
-  const key = mediaKey(item);
-  if (ratingOf(key) || isAvoided(key)) return null;
-  if (!pos.length && !neg.length) return null;
-
-  // Keep anti-recs focused on recognizable titles rather than 0-vote stubs.
-  if ((item.vote_count || 0) < 8 && (item.popularity || 0) < 5000) return null;
-
-  const profile = vibeProfile || userVibeProfile();
-  let collabNeg = 0;
-  let relatedNeg = 0;
-  let themeNeg = 0;
-  let collabPos = 0;
-  let themePos = 0;
-  const whyHate = [];
-
-  const vibeNeg = vibeOverlapProfile(profile.neg, item);
-  const vibePos = vibeOverlapProfile(profile.pos, item);
-
-  if (vibeNeg >= 0.2) {
-    whyHate.push({
-      kind: "vibe",
-      vibes: topVibes(item, 2),
-      weight: vibeNeg * 4.2,
-    });
-  }
-
-  for (let i = 0; i < neg.length; i += 1) {
-    const seed = neg[i];
-    const w = seedWeight(seed.rating);
-    const cw = collabWeight(seed.key, key);
-    if (cw) {
-      const part = Math.log1p(cw) * w * 1.5;
-      collabNeg += part;
-      whyHate.push({
-        kind: "collab",
-        seed: seed.item.title,
-        weight: part * 1.4,
-      });
-    }
-    const related = seed.item.related || [];
-    const seedKind = seed.item.kind || "tv";
-    for (let r = 0; r < related.length; r += 1) {
-      if (related[r].id === item.id && seedKind === (item.kind || "tv")) {
-        const part = 3.0 * Math.max(0.8, w);
-        relatedNeg += part;
-        whyHate.push({
-          kind: "related",
-          seed: seed.item.title,
-          weight: part * 1.6,
-        });
-      }
-    }
-    const tw = themeOverlap(seed.item, item);
-    const floor = isAnimeItem(seed.item) && isAnimeItem(item) ? 0.16 : 0.1;
-    if (tw > floor) {
-      const part = tw * w * 3.1;
-      themeNeg += part;
-      if (part > 0.12) {
-        whyHate.push({
-          kind: "theme",
-          seed: seed.item.title,
-          themes: sharedThemes(seed.item, item, 2),
-          weight: part,
-        });
-      }
-    }
-  }
-
-  for (let i = 0; i < pos.length; i += 1) {
-    const seed = pos[i];
-    const w = seedWeight(seed.rating);
-    const cw = collabWeight(seed.key, key);
-    if (cw) collabPos += Math.log1p(cw) * w * 1.4;
-    const tw = themeOverlap(seed.item, item);
-    if (tw > 0.12) themePos += tw * w * 2.6;
-  }
-
-  let pred = null;
-  let predRounded = null;
-  let confidence = null;
-  let ridgeHate = 0;
-  let ridgeLikePenalty = 0;
-  if (model && model.ready) {
-    pred = predictFromBeta(model.beta, item);
-    predRounded = Math.round(pred * 10) / 10;
-    const conf = predictionConfidence(model, item);
-    confidence = conf.pct;
-    const trust = 0.45 + 0.55 * (confidence / 100);
-    if (pred < 5.8) {
-      ridgeHate = (5.8 - pred) * trust * 1.05;
-      whyHate.push({
-        kind: "ridge",
-        pred: predRounded,
-        confidence: confidence,
-        weight: ridgeHate * 1.15,
-      });
-    } else if (pred > 6.3) {
-      ridgeLikePenalty = (pred - 6.3) * trust * 1.15;
-    }
-  }
-
-  // If the user has few/no explicit negatives, surface clear opposites of their liked profile.
-  let oppositeBonus = 0;
-  if (!neg.length && collabPos < 0.05 && vibePos < 0.08 && themePos < 0.25) {
-    oppositeBonus = 1.15;
-    const vibes = topVibes(item, 2);
-    whyHate.push({
-      kind: "opposite",
-      vibes: vibes,
-      weight: 0.9,
-    });
-  }
-
-  const notoriety =
-    0.32 * Math.min(1.5, Math.log1p((item.popularity || 0) / 3000)) +
-    0.2 * Math.min(1.2, Math.log1p(item.vote_count || 0) / 7);
-
-  const rawSignal = collabNeg + relatedNeg + themeNeg * 0.5 + vibeNeg * 2.4 + ridgeHate + oppositeBonus;
-  if (rawSignal < 0.35) return null;
-
-  const hateScore =
-    1.45 * collabNeg +
-    relatedNeg +
-    0.8 * themeNeg +
-    3.2 * vibeNeg +
-    ridgeHate +
-    oppositeBonus +
-    notoriety -
-    (1.5 * collabPos + 3.6 * vibePos + 0.55 * themePos + ridgeLikePenalty);
-
-  if (hateScore <= 0.25) return null;
-
-  whyHate.sort(function (a, b) {
-    return b.weight - a.weight;
-  });
-
-  return {
-    item: item,
-    key: key,
-    score: hateScore,
-    pred: pred,
-    predRounded: predRounded,
-    confidence: confidence,
-    whyHate: whyHate.slice(0, 3),
-  };
-}
-
-function hateReasonLine(row) {
-  const bits = [];
-  const seen = {};
-  for (let i = 0; i < (row.whyHate || []).length; i += 1) {
-    const why = row.whyHate[i];
-    let text = "";
-    if (why.kind === "related" && why.seed) {
-      text = "Related to " + why.seed;
-    } else if (why.kind === "collab" && why.seed) {
-      text = "Fans of " + why.seed + " watch this";
-    } else if (why.kind === "ridge" && why.pred != null) {
-      text = "Predicted " + why.pred.toFixed(1) + "/10";
-    } else if (why.kind === "vibe" && why.vibes && why.vibes.length) {
-      text = why.vibes.slice(0, 2).join(", ") + " vibes";
-    } else if (why.kind === "theme" && why.themes && why.themes.length && why.seed) {
-      text = "Shares " + why.themes.slice(0, 2).join(", ") + " with " + why.seed;
-    } else if (why.kind === "opposite") {
-      text =
-        why.vibes && why.vibes.length
-          ? "Opposite of your vibes (" + why.vibes.slice(0, 2).join(", ") + ")"
-          : "Opposite of your usual taste";
-    }
-    if (text && !seen[text]) {
-      seen[text] = true;
-      bits.push(text);
-    }
-    if (bits.length >= 2) break;
-  }
-  return bits.length ? bits.join(" · ") : "Strong clash with your taste";
-}
-
-function antiRecommendations(limit, filterFn) {
-  const pos = positives();
-  const neg = negatives();
-  if (!pos.length && !neg.length) return [];
-  const vibeProfile = userVibeProfile();
-  const model = fitRatingRegression();
-  const items = mediaBundle.items || [];
-  const scored = [];
-  for (let i = 0; i < items.length; i += 1) {
-    if (filterFn && !filterFn(items[i])) continue;
-    const row = scoreHateCandidate(items[i], vibeProfile, model, pos, neg);
-    if (row) scored.push(row);
-  }
-  scored.sort(function (a, b) {
-    return b.score - a.score;
-  });
-  const pool = scored.slice(0, Math.max((limit || 36) * 4, 80));
-  return mmrSelect(pool, limit || 36);
-}
-
 function moldBreakerReason(row) {
   const bits = [];
   if (row.predRounded != null) bits.push("model " + row.predRounded.toFixed(1) + "/10");
@@ -2081,7 +1879,7 @@ function cardFor(item, extra) {
   }
   if (extra && extra.score != null) {
     const badge = document.createElement("span");
-    badge.className = extra.scoreTone ? "taste-score is-" + extra.scoreTone : "taste-score";
+    badge.className = "taste-score";
     badge.textContent = formatScore(extra.score);
     media.append(badge);
   }
@@ -2345,116 +2143,6 @@ function renderQueueFilters() {
       renderQueue();
     }
   );
-}
-
-function matchesHateFilters(item) {
-  if (!item) return false;
-  if (!matchesFacet(item, hateFacet)) return false;
-  if (hateGenre !== "All" && expandGenres(item.genres || []).indexOf(hateGenre) === -1) return false;
-  if (!titleMatches(item, hateSearch.trim().toLowerCase())) return false;
-  return true;
-}
-
-function renderHateFilters() {
-  const kindRoot = document.getElementById("taste-hate-kind-chips");
-  if (kindRoot) {
-    kindRoot.setAttribute("aria-label", "Catalog");
-    kindRoot.innerHTML = "";
-    for (let i = 0; i < FACET_OPTIONS.length; i += 1) {
-      const name = FACET_OPTIONS[i];
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = facetLabel(name);
-      btn.classList.toggle("active", name === hateFacet);
-      btn.addEventListener("click", function () {
-        hateFacet = name;
-        hateGenre = "All";
-        renderHate();
-      });
-      kindRoot.append(btn);
-    }
-  }
-  renderChips(
-    document.getElementById("taste-hate-genre-chips"),
-    ["All"].concat(allGenres(hateFacet).slice(0, 18)),
-    hateGenre,
-    function (name) {
-      hateGenre = name;
-      renderHate();
-    }
-  );
-}
-
-function renderHate() {
-  renderStats();
-  renderHateFilters();
-  const root = document.getElementById("taste-hate");
-  const seedRoot = document.getElementById("taste-hate-seeds");
-  const seedSection = document.getElementById("taste-hate-seeds-section");
-  const hint = document.getElementById("taste-hate-hint");
-  if (!root) return;
-
-  const pos = positives();
-  const neg = negatives().sort(function (a, b) {
-    return a.rating.score - b.rating.score;
-  });
-
-  if (seedRoot) {
-    seedRoot.innerHTML = "";
-    let seedCount = 0;
-    for (let i = 0; i < neg.length && seedCount < 24; i += 1) {
-      if (!matchesHateFilters(neg[i].item)) continue;
-      seedRoot.append(
-        cardFor(neg[i].item, {
-          scoreDisplay: neg[i].rating.score,
-          onRate: renderHate,
-        })
-      );
-      seedCount += 1;
-    }
-    if (seedSection) seedSection.hidden = !seedCount;
-  }
-
-  root.innerHTML = "";
-  const filteredEmpty = document.createElement("p");
-  filteredEmpty.className = "muted";
-  filteredEmpty.textContent = "No anti-recommendations match these filters.";
-
-  if (!pos.length && !neg.length) {
-    if (hint) {
-      hint.textContent =
-        "Rate a few shows in Library first (especially ones you hated) so we know what to warn you away from.";
-    }
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = "Nothing to hate yet — rate some shows in Library first.";
-    root.append(empty);
-    return;
-  }
-
-  if (hint) {
-    hint.textContent = neg.length
-      ? "Your taste profile flipped upside-down — built from your lowest ratings, disliked vibes, and personal rating model."
-      : "No low ratings yet — guessing your worst matches from the opposite of what you like.";
-  }
-
-  const hates = antiRecommendations(36, matchesHateFilters);
-
-  if (!hates.length) {
-    root.append(filteredEmpty);
-    return;
-  }
-
-  for (let i = 0; i < hates.length; i += 1) {
-    const extra = {
-      score: -hates[i].score,
-      scoreTone: "hate",
-      reason: hateReasonLine(hates[i]),
-      onRate: renderHate,
-    };
-    if (hates[i].predRounded != null) extra.scoreDisplay = hates[i].predRounded;
-    root.append(cardFor(hates[i].item, extra));
-  }
 }
 
 function facetLabel(facet) {
@@ -3060,7 +2748,6 @@ function renderWatch() {
 function renderActiveView() {
   const page = document.body.dataset.tastePage;
   if (page === "queue") renderQueue();
-  else if (page === "hate") renderHate();
   else if (page === "library") renderLibrary();
   else if (page === "list") renderList();
   else if (page === "watch") renderWatch();
@@ -3081,11 +2768,6 @@ function bindSearch() {
     if (page === "queue") {
       queueSearch = input.value;
       renderQueue();
-      return;
-    }
-    if (page === "hate") {
-      hateSearch = input.value;
-      renderHate();
     }
   });
 }
@@ -3164,8 +2846,6 @@ function bootTaste(page) {
   libraryFacet = "All";
   queueFacet = "All";
   queueGenre = "All";
-  hateFacet = "All";
-  hateGenre = "All";
   recEngine = loadRecEngine();
   try {
     hideRated = localStorage.getItem("whisper.taste.hideRated") === "1";

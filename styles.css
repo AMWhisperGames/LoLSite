@@ -5258,20 +5258,6 @@ body.home-page {
   color: var(--gold-bright);
 }
 
-.taste-score.is-hate {
-  border-color: rgba(239, 91, 110, 0.45);
-  background: rgba(42, 10, 16, 0.86);
-  color: #ff98a4;
-}
-
-.taste-hate-hero {
-  border-color: rgba(239, 91, 110, 0.24);
-}
-
-.taste-hate-hero h3 {
-  color: #ff98a4;
-}
-
 .taste-card-footer {
   display: grid;
   gap: 10px;
