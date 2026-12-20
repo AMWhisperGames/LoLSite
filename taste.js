@@ -52,12 +52,12 @@ const LEGACY_SCORE = {
   disliked: 2,
 };
 
-let mediaBundle = { items: [], kinds: ["tv"] };
+let mediaBundle = { items: [], kinds: ["tv", "movie"] };
 let collabEdges = {};
 let itemByKey = {};
 let itemByMalId = {};
 let userState = { ratings: {}, watchlist: {}, avoid: {} };
-let libraryFacet = "All"; // All | Anime | Live
+let libraryFacet = "All"; // All | Anime | Live | Movies
 let libraryGenre = "All";
 let librarySearch = "";
 let queueFacet = "All";
@@ -67,7 +67,7 @@ let listFilter = "all";
 let hideRated = false;
 let ratingRefreshTimer = 0;
 let recEngine = "classic";
-const FACET_OPTIONS = ["All", "Anime", "Live"];
+const FACET_OPTIONS = ["All", "Anime", "Live", "Movies"];
 const ENGINE_STORAGE = "whisper.taste.engine";
 const REC_ENGINES = [
   {
@@ -184,11 +184,21 @@ function isAnimeItem(item) {
   return false;
 }
 
+function isMovieItem(item) {
+  return !!(item && item.kind === "movie");
+}
+
+function itemKindLabel(item) {
+  if (isMovieItem(item)) return isAnimeItem(item) ? "Anime film" : "Movie";
+  return isAnimeItem(item) ? "Anime" : "TV";
+}
+
 function matchesFacet(item, facet) {
   if (!facet || facet === "All") return true;
   const anime = isAnimeItem(item);
   if (facet === "Anime") return anime;
-  if (facet === "Live") return !anime;
+  if (facet === "Movies") return isMovieItem(item);
+  if (facet === "Live") return !anime && !isMovieItem(item);
   return true;
 }
 
@@ -433,12 +443,12 @@ function dominantSeedMedium() {
   return null;
 }
 
-const PREDICT_TYPES = ["Scripted", "Reality", "Documentary", "News", "Talk", "Talk Show", "Miniseries"];
-const PREDICT_RATINGS = ["TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA", "NR"];
+const PREDICT_TYPES = ["Scripted", "Reality", "Documentary", "News", "Talk", "Talk Show", "Miniseries", "Movie"];
+const PREDICT_RATINGS = ["TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA", "NR", "G", "PG", "PG-13", "R", "NC-17"];
 
 function predictFeatureNames() {
   return Object.keys(VIBE_NAMES).concat(
-    ["__anime", "__live", "__pop", "__quality", "__votes", "__era", "__ended"],
+    ["__anime", "__live", "__movie", "__tv", "__pop", "__quality", "__votes", "__era", "__ended"],
     PREDICT_GENRES,
     PREDICT_TYPES.map(function (t) {
       return "type:" + t;
@@ -465,6 +475,8 @@ function predictFeatureVector(item) {
 
   if (isAnimeItem(item)) vec[index.__anime] = 1;
   else vec[index.__live] = 1;
+  if (isMovieItem(item)) vec[index.__movie] = 1;
+  else vec[index.__tv] = 1;
 
   vec[index.__pop] = Math.min(1.5, Math.log1p(item.popularity || 0) / 12);
   vec[index.__quality] = Math.max(0, Math.min(1, (item.score || 50) / 100));
@@ -691,7 +703,7 @@ function rematerializeRatings() {
     const entry = userState.ratings[key];
     if (!entry || !entry.title) continue;
     const preferKind = entry.kind === "anime" ? "tv" : entry.kind || parseKey(key).kind;
-    const hit = findItemByTitle(entry.title, preferKind === "anime" ? "tv" : preferKind);
+    const hit = findItemByTitle(entry.title, preferKind);
     if (!hit) continue;
     const nextKey = mediaKey(hit);
     if (nextKey === key) continue;
@@ -992,6 +1004,9 @@ function collabWeight(srcKey, dstKey) {
   if (src && dst && isAnimeItem(src) !== isAnimeItem(dst)) {
     w *= 0.4;
   }
+  if (src && dst && isMovieItem(src) !== isMovieItem(dst)) {
+    w *= 0.55;
+  }
   return w;
 }
 
@@ -1007,7 +1022,7 @@ function similarForItem(item, limit) {
   }
   const related = item.related || [];
   for (let i = 0; i < related.length; i += 1) {
-    const dst = (item.kind || "tv") + ":" + related[i].id;
+    const dst = (related[i].kind || item.kind || "tv") + ":" + related[i].id;
     if (dst === key || !itemByKey[dst]) continue;
     bag[dst] = (bag[dst] || 0) + 1.35;
   }
@@ -1223,7 +1238,8 @@ function scoreCandidate(item, vibeProfile, engineId) {
     const related = seed.item.related || [];
     const seedKind = seed.item.kind || "tv";
     for (let r = 0; r < related.length; r += 1) {
-      if (related[r].id === item.id && seedKind === (item.kind || "tv")) {
+      const relKind = related[r].kind || seedKind;
+      if (related[r].id === item.id && relKind === (item.kind || "tv")) {
         hard += 2;
         whyNeg.push({ kind: "related", seed: seed.item.title, weight: 3 });
       }
@@ -1252,7 +1268,7 @@ function scoreCandidate(item, vibeProfile, engineId) {
 
   // Engine-specific survival gates.
   if (cfg.gate === "collab") {
-    if (collabNet < 0.18) return null;
+    if (collabNet < 0.18 && !(isMovieItem(item) && (themeNet >= 0.45 || vibeNet >= 0.2))) return null;
   } else if (cfg.gate === "vibe") {
     if (vibeNet < 0.12 && collabNet < 0.2) return null;
   } else if (cfg.gate === "theme") {
@@ -1314,6 +1330,9 @@ function mmrSelect(scored, limit) {
         if ((row.collab || 0) < 0.4 && (row.vibe || 0) < 0.28) s -= 0.55;
       } else if (mediumWant === "live" && isAnimeItem(row.item)) {
         if ((row.collab || 0) < 0.4 && (row.vibe || 0) < 0.28) s -= 0.55;
+      }
+      if (isMovieItem(row.item) && (row.collab || 0) < 0.35 && (row.theme || 0) < 0.7 && (row.vibe || 0) < 0.22) {
+        s -= 0.35;
       }
       if (s > bestScore) {
         bestScore = s;
@@ -1892,10 +1911,10 @@ function cardFor(item, extra) {
   const meta = document.createElement("p");
   meta.className = "muted taste-card-meta";
   const bits = [];
-  if (isAnimeItem(item)) bits.push("Anime");
-  else bits.push("TV");
+  bits.push(itemKindLabel(item));
   if (item.year) bits.push(String(item.year));
-  if (item.format) bits.push(item.format.replace(/_/g, " "));
+  if (item.format && !isMovieItem(item)) bits.push(item.format.replace(/_/g, " "));
+  if (isMovieItem(item) && item.runtime) bits.push(item.runtime + " min");
   if (item.network) bits.push(item.network);
   if (item.score) bits.push(item.score + "%");
   meta.textContent = bits.join(" · ");
@@ -2001,6 +2020,7 @@ function renderQueue() {
     const pool = mediaBundle.items || [];
     let animeN = 0;
     let liveN = 0;
+    let movieN = 0;
     for (let i = 0; i < pool.length && popular.length < 36; i += 1) {
       const item = pool[i];
       if (!matchesQueueFilters(item)) continue;
@@ -2008,10 +2028,13 @@ function renderQueue() {
       if (isAvoided(key) || ratingOf(key)) continue;
       if (queueFacet === "All") {
         if (isAnimeItem(item)) {
-          if (animeN >= 18) continue;
+          if (animeN >= 12) continue;
           animeN += 1;
+        } else if (isMovieItem(item)) {
+          if (movieN >= 12) continue;
+          movieN += 1;
         } else {
-          if (liveN >= 18) continue;
+          if (liveN >= 12) continue;
           liveN += 1;
         }
       }
@@ -2149,6 +2172,7 @@ function facetLabel(facet) {
   if (facet === "All") return "All";
   if (facet === "Anime") return "Anime";
   if (facet === "Live") return "Live action";
+  if (facet === "Movies") return "Movies";
   return facet;
 }
 
@@ -2156,6 +2180,7 @@ function kindLabel(kind) {
   if (kind === "All") return "All";
   if (kind === "tv") return "TV";
   if (kind === "anime") return "Anime";
+  if (kind === "movie") return "Movie";
   return kind;
 }
 
@@ -2180,10 +2205,11 @@ function filteredLibrary() {
   const items = mediaBundle.items || [];
   const out = [];
   const mix = libraryFacet === "All";
-  const perFacetCap = mix ? 120 : 220;
-  const totalCap = mix ? 240 : 220;
+  const perFacetCap = mix ? 90 : 220;
+  const totalCap = mix ? 270 : 220;
   let animeN = 0;
   let liveN = 0;
+  let movieN = 0;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     if (!matchesFacet(item, libraryFacet)) continue;
@@ -2194,6 +2220,9 @@ function filteredLibrary() {
       if (isAnimeItem(item)) {
         if (animeN >= perFacetCap) continue;
         animeN += 1;
+      } else if (isMovieItem(item)) {
+        if (movieN >= perFacetCap) continue;
+        movieN += 1;
       } else {
         if (liveN >= perFacetCap) continue;
         liveN += 1;
@@ -2586,10 +2615,12 @@ function renderList() {
 
 function renderItem() {
   const params = new URLSearchParams(location.search);
-  const kind = params.get("kind") || "anime";
+  const kind = params.get("kind") || "tv";
   const id = Number(params.get("id"));
-  const key = kind + ":" + id;
-  const item = itemByKey[key];
+  let item = itemByKey[kind + ":" + id];
+  if (!item && kind === "anime") item = itemByKey["tv:" + id];
+  if (!item) item = itemByKey["movie:" + id] || itemByKey["tv:" + id];
+  const key = item ? mediaKey(item) : kind + ":" + id;
   const root = document.getElementById("taste-item-root");
   const titleEl = document.getElementById("item-title");
   const kicker = document.getElementById("item-kicker");
@@ -2601,7 +2632,7 @@ function renderItem() {
   if (titleEl) titleEl.textContent = item.title;
   if (kicker) {
     kicker.textContent =
-      (isAnimeItem(item) ? "Anime" : "TV") +
+      itemKindLabel(item) +
       (item.year ? " · " + item.year : "") +
       (item.network ? " · " + item.network : "");
   }
@@ -2625,7 +2656,7 @@ function renderItem() {
     item.type || (item.format && item.format.replace(/_/g, " ")),
     item.rating,
     item.year && String(item.year) + (item.last_year && item.last_year !== item.year ? "–" + item.last_year : ""),
-    item.episodes && item.episodes + " ep",
+    isMovieItem(item) ? item.runtime && item.runtime + " min" : item.episodes && item.episodes + " ep",
     item.score && item.score + "%" + (item.vote_count ? " (" + item.vote_count + " votes)" : ""),
     (item.companies || item.studios || []).slice(0, 2).join(", "),
     (item.genres || []).slice(0, 3).join(", "),

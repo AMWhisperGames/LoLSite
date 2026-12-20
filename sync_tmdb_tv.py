@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Pull a unified TV/anime catalog + collab edges for Whisper Taste.
+"""Pull a unified TV/anime/movie catalog + collab edges for Whisper Taste.
 
-One TMDB show graph (live-action + anime). Prefers TMDB when TMDB_API_KEY is
-set; otherwise falls back to TVMaze (no key).
+One TMDB graph (live-action TV + anime + movies). Prefers TMDB when
+TMDB_API_KEY is set; otherwise falls back to TVMaze (no key, TV only).
 
   set TMDB_API_KEY=...
   python sync_tmdb_tv.py
-  python sync_tmdb_tv.py --max 2000
+  python sync_tmdb_tv.py --max 2000 --max-movies 1000
 
 Writes:
   media_tv.json          — intermediate items + edges
-  media.js / media.json  — site catalog (kind=tv, anime flag)
+  media.js / media.json  — site catalog (kind=tv|movie, anime flag)
   media_collab.js        — collab edges
 """
 
@@ -51,6 +51,72 @@ TMDB_DISCOVER_GENRES = [
     10751,  # Family
     10762,  # Kids
     16,  # Animation (includes anime)
+]
+
+TMDB_MOVIE_DISCOVER_GENRES = [
+    28,  # Action
+    12,  # Adventure
+    16,  # Animation
+    35,  # Comedy
+    80,  # Crime
+    99,  # Documentary
+    18,  # Drama
+    14,  # Fantasy
+    27,  # Horror
+    9648,  # Mystery
+    10749,  # Romance
+    878,  # Science Fiction
+    53,  # Thriller
+    10752,  # War
+]
+
+MUST_INCLUDE_MOVIE_IDS = [
+    27205,  # Inception
+    157336,  # Interstellar
+    496243,  # Parasite
+    550,  # Fight Club
+    13,  # Forrest Gump
+    680,  # Pulp Fiction
+    278,  # The Shawshank Redemption
+    238,  # The Godfather
+    603,  # The Matrix
+    78,  # Blade Runner
+    335984,  # Blade Runner 2049
+    329865,  # Arrival
+    264660,  # Ex Machina
+    152601,  # Her
+    77,  # Memento
+    807,  # Se7en
+    745,  # The Sixth Sense
+    274,  # A Clockwork Orange
+    694,  # The Shining
+    348,  # Alien
+    679,  # Aliens
+    62,  # 2001: A Space Odyssey
+    419430,  # Get Out
+    493922,  # Hereditary
+    530385,  # Midsommar
+    244786,  # Whiplash
+    120467,  # The Grand Budapest Hotel
+    76341,  # Mad Max: Fury Road
+    245891,  # John Wick
+    438631,  # Dune
+    693134,  # Dune: Part Two
+    872585,  # Oppenheimer
+    475557,  # Joker
+    414906,  # The Batman
+    155,  # The Dark Knight
+    120,  # The Lord of the Rings: The Fellowship of the Ring
+    129,  # Spirited Away
+    128,  # Princess Mononoke
+    4935,  # Howl's Moving Castle
+    8392,  # My Neighbor Totoro
+    372058,  # Your Name.
+    378064,  # A Silent Voice
+    10681,  # WALL·E
+    14160,  # Up
+    150540,  # Inside Out
+    354912,  # Coco
 ]
 
 # Prestige / major shows that fall off "popular now" charts.
@@ -1138,6 +1204,8 @@ def pack_tv_item(
     review_count: int = 0,
     review_score: float = 0.0,
     seasons: int = 0,
+    kind: str = "tv",
+    runtime: int = 0,
 ) -> dict:
     genres_n = normalize_genres(genres)
     genres_n = genres_from_keywords(genres_n, keywords)
@@ -1172,7 +1240,7 @@ def pack_tv_item(
         last_year = int(last_air[:4])
     packed = {
         "id": int(tv_id),
-        "kind": "tv",
+        "kind": kind or "tv",
         "anime": bool(anime),
         "title": title,
         "title_romaji": "",
@@ -1187,7 +1255,7 @@ def pack_tv_item(
         "popularity": int(round(popularity)) if popularity else 0,
         "vote_count": int(vote_count or 0),
         "favourites": 0,
-        "format": "TV",
+        "format": "MOVIE" if (kind or "tv") == "movie" else "TV",
         "type": (show_type or "").strip(),
         "status": status or "",
         "episodes": int(episodes or 0),
@@ -1219,6 +1287,8 @@ def pack_tv_item(
         packed["review_score"] = float(review_score)
     if keywords:
         packed["keywords"] = [str(k).strip() for k in keywords if k][:30]
+    if runtime:
+        packed["runtime"] = int(runtime)
     return packed
 
 
@@ -1435,7 +1505,7 @@ def tmdb_pack_show(
             edges[key] = edges.get(key, 0.0) + w
             bucket.add(key)
             if len(related) < 12:
-                related.append({"id": oid, "rel": "RECOMMENDATION"})
+                related.append({"id": oid, "kind": "tv", "rel": "RECOMMENDATION"})
 
     # Prefer true recommendations over "similar" co-watch glue.
     consume(detail.get("recommendations") or {}, 9.0, from_rec)
@@ -1483,14 +1553,72 @@ def tmdb_pack_show(
     return item, edges, similar_only
 
 
+def item_key(item: dict) -> str:
+    return f"{item.get('kind') or 'tv'}:{item['id']}"
+
+
+def pick_movie_certification(release_dates: dict | None) -> str:
+    results = (release_dates or {}).get("results") or []
+    by_country = {str(r.get("iso_3166_1") or "").upper(): r for r in results}
+    for code in ("US", "GB", "CA", "AU", "JP"):
+        row = by_country.get(code)
+        if not row:
+            continue
+        for rel in row.get("release_dates") or []:
+            cert = str(rel.get("certification") or "").strip()
+            if cert:
+                return cert
+    return ""
+
+
+def compact_movie_credits(detail: dict) -> tuple[list[str], list[str]]:
+    credits = detail.get("credits") or {}
+    creators: list[str] = []
+    seen_c: set[str] = set()
+    crew = list(credits.get("crew") or [])
+    for row in crew:
+        job = str(row.get("job") or "").lower()
+        if job not in ("director", "writer", "screenplay"):
+            continue
+        name = (row.get("name") or "").strip()
+        if name and name.lower() not in seen_c:
+            seen_c.add(name.lower())
+            creators.append(name)
+        if len(creators) >= 6:
+            break
+    cast: list[str] = []
+    seen_a: set[str] = set()
+    cast_rows = list(credits.get("cast") or [])
+    cast_rows.sort(key=lambda r: (int(r.get("order") or 999), -float(r.get("popularity") or 0)))
+    for row in cast_rows[:12]:
+        name = (row.get("name") or "").strip()
+        if name and name.lower() not in seen_a:
+            seen_a.add(name.lower())
+            cast.append(name)
+        if len(cast) >= 8:
+            break
+    return creators[:8], cast[:8]
+
+
+def movie_keywords(detail: dict) -> list[str]:
+    block = detail.get("keywords") or {}
+    rows = block.get("keywords") or block.get("results") or []
+    out: list[str] = []
+    for row in rows:
+        name = (row.get("name") or "").strip() if isinstance(row, dict) else ""
+        if name:
+            out.append(name)
+    return out
+
+
 def prune_collab_to_catalog(
     items: list[dict],
     collab: dict[str, dict[str, float]],
     similar_only: dict[str, set[str]] | None = None,
 ) -> dict[str, dict[str, float]]:
     """Keep only in-catalog edges; soften anime↔live and vibe-clashing links."""
-    catalog = {f"tv:{it['id']}" for it in items}
-    by_key = {f"tv:{it['id']}": it for it in items}
+    catalog = {item_key(it) for it in items}
+    by_key = {item_key(it): it for it in items}
     anime_keys = {k for k, it in by_key.items() if it.get("anime")}
     vibe_cache = {k: item_vibe_set(it) for k, it in by_key.items()}
     sim_map = similar_only or {}
@@ -1503,6 +1631,7 @@ def prune_collab_to_catalog(
         if src not in catalog:
             continue
         src_anime = src in anime_keys
+        src_kind = (by_key.get(src) or {}).get("kind") or "tv"
         src_vibes = vibe_cache.get(src) or set()
         src_sim = sim_map.get(src) or set()
         for dst, weight in edges.items():
@@ -1511,9 +1640,13 @@ def prune_collab_to_catalog(
                 continue
             w = float(weight)
             dst_anime = dst in anime_keys
+            dst_kind = (by_key.get(dst) or {}).get("kind") or "tv"
             # TMDB often bridges animation↔live-action weakly; keep bridge but quieter.
             if src_anime != dst_anime:
                 w *= 0.28
+                cross_softened += 1
+            if src_kind != dst_kind:
+                w *= 0.42
                 cross_softened += 1
             dst_vibes = vibe_cache.get(dst) or set()
             vibe_m = vibe_edge_multiplier(src_vibes, dst_vibes)
@@ -1529,13 +1662,14 @@ def prune_collab_to_catalog(
             pruned[src][dst] = pruned[src].get(dst, 0.0) + w
     # related[] should also stay inside the catalog.
     for item in items:
-        key = f"tv:{item['id']}"
+        key = item_key(item)
         keep = []
         for rel in item.get("related") or []:
             rid = rel.get("id")
             if rid is None:
                 continue
-            dst = f"tv:{rid}"
+            dst_kind = rel.get("kind") or item.get("kind") or "tv"
+            dst = f"{dst_kind}:{rid}"
             if dst in catalog and dst != key:
                 keep.append(rel)
         item["related"] = keep[:12]
@@ -1596,27 +1730,256 @@ def retag_item_vibes(item: dict, keywords: list[str] | None = None) -> dict:
     return row
 
 
-def sync_tmdb(api_key: str, max_titles: int) -> tuple[list[dict], dict[str, dict[str, float]]]:
+def tmdb_collect_movie_ids(api_key: str, max_movies: int) -> list[int]:
+    ids: list[int] = []
+    seen: set[int] = set()
+    pinned: list[int] = []
+
+    def add_id(tid: int, *, pin: bool = False) -> None:
+        if not tid or tid in seen:
+            return
+        seen.add(tid)
+        if pin:
+            pinned.append(tid)
+        else:
+            ids.append(tid)
+
+    def add_page(results: list[dict], *, pin: bool = False) -> None:
+        for row in results:
+            tid = int(row.get("id") or 0)
+            if tid:
+                add_id(tid, pin=pin)
+
+    for tid in MUST_INCLUDE_MOVIE_IDS:
+        add_id(int(tid), pin=True)
+
+    for page in range(1, 31):
+        if len(seen) >= max_movies * 2:
+            break
+        print(f"TMDB movie popular page {page}...", flush=True)
+        data = tmdb_get_soft("/movie/popular", api_key, {"page": page, "language": "en-US"})
+        add_page(data.get("results") or [])
+        time.sleep(0.2)
+
+    for page in range(1, 8):
+        print(f"TMDB movie trending page {page}...", flush=True)
+        data = tmdb_get_soft("/trending/movie/week", api_key, {"page": page, "language": "en-US"})
+        add_page(data.get("results") or [])
+        time.sleep(0.2)
+
+    for page in range(1, 21):
+        if len(seen) >= max_movies * 2:
+            break
+        print(f"TMDB movie top_rated page {page}...", flush=True)
+        data = tmdb_get_soft("/movie/top_rated", api_key, {"page": page, "language": "en-US"})
+        add_page(data.get("results") or [])
+        time.sleep(0.2)
+
+    open_lang_genres = {16, 99}  # Animation, Documentary
+    for genre_id in TMDB_MOVIE_DISCOVER_GENRES:
+        for sort_by in ("popularity.desc", "vote_count.desc"):
+            pages = 6 if genre_id in (18, 35, 28, 53, 878) else 4
+            for page in range(1, pages + 1):
+                if len(seen) >= max_movies * 2:
+                    break
+                print(
+                    f"TMDB movie discover genre={genre_id} sort={sort_by} page {page}...",
+                    flush=True,
+                )
+                params = {
+                    "page": page,
+                    "language": "en-US",
+                    "sort_by": sort_by,
+                    "with_genres": str(genre_id),
+                    "include_adult": "false",
+                    "vote_count.gte": "80" if sort_by == "vote_count.desc" else "20",
+                }
+                if genre_id not in open_lang_genres:
+                    params["with_original_language"] = "en"
+                data = tmdb_get_soft("/discover/movie", api_key, params)
+                add_page(data.get("results") or [])
+                time.sleep(0.18)
+
+    for sort_by in ("popularity.desc", "vote_count.desc"):
+        for page in range(1, 16):
+            if len(seen) >= max_movies * 3:
+                break
+            print(f"TMDB movie anime sort={sort_by} page {page}...", flush=True)
+            params = {
+                "page": page,
+                "language": "en-US",
+                "sort_by": sort_by,
+                "with_genres": "16",
+                "with_original_language": "ja",
+                "include_adult": "false",
+                "vote_count.gte": "20" if sort_by == "vote_count.desc" else "8",
+            }
+            data = tmdb_get_soft("/discover/movie", api_key, params)
+            add_page(data.get("results") or [])
+            time.sleep(0.18)
+
+    room = max(0, max_movies - len(pinned))
+    merged = pinned + ids[:room]
+    print(
+        f"Collected {len(merged)} movie ids ({len(pinned)} pinned, pool {len(seen)})",
+        flush=True,
+    )
+    return merged
+
+
+def tmdb_pack_movie(
+    api_key: str, movie_id: int
+) -> tuple[dict, dict[str, float], set[str]]:
+    detail = tmdb_get(
+        f"/movie/{movie_id}",
+        api_key,
+        {
+            "language": "en-US",
+            "append_to_response": (
+                "keywords,recommendations,similar,release_dates,credits,reviews"
+            ),
+        },
+    )
+    if detail.get("adult"):
+        raise RuntimeError("adult title")
+    genres = [g.get("name") or "" for g in (detail.get("genres") or [])]
+    companies = []
+    for row in detail.get("production_companies") or []:
+        name = (row.get("name") or "").strip()
+        if name:
+            companies.append(name)
+        if len(companies) >= 6:
+            break
+    poster = detail.get("poster_path") or ""
+    backdrop = detail.get("backdrop_path") or ""
+    year = 0
+    released = detail.get("release_date") or ""
+    if len(released) >= 4 and released[:4].isdigit():
+        year = int(released[:4])
+    vote = float(detail.get("vote_average") or 0) * 10.0
+    vote_count = int(detail.get("vote_count") or 0)
+    pop = float(detail.get("popularity") or 0) * 40.0
+    keywords = movie_keywords(detail)
+    synopsis = detail.get("overview") or ""
+    if keywords:
+        synopsis = synopsis + "\n" + ", ".join(keywords[:30])
+
+    related: list[dict] = []
+    edges: dict[str, float] = {}
+    from_rec: set[str] = set()
+    from_sim: set[str] = set()
+
+    def consume(block: dict, weight_base: float, bucket: set[str]) -> None:
+        for row in (block.get("results") or [])[:15]:
+            oid = int(row.get("id") or 0)
+            if not oid or oid == movie_id:
+                continue
+            key = f"movie:{oid}"
+            edge_votes = float(row.get("vote_count") or 1)
+            w = weight_base * (1.0 + min(3.0, edge_votes / 400.0))
+            edges[key] = edges.get(key, 0.0) + w
+            bucket.add(key)
+            if len(related) < 12:
+                related.append({"id": oid, "kind": "movie", "rel": "RECOMMENDATION"})
+
+    consume(detail.get("recommendations") or {}, 9.0, from_rec)
+    consume(detail.get("similar") or {}, 4.0, from_sim)
+    similar_only = from_sim - from_rec
+
+    origin = list(detail.get("origin_country") or [])
+    original_language = str(detail.get("original_language") or "")
+    anime = is_anime_show(
+        genres=genres,
+        origin_country=origin,
+        keywords=keywords,
+        original_language=original_language,
+    )
+    creators, cast = compact_movie_credits(detail)
+    review_count, review_score = compact_reviews(detail.get("reviews"))
+    studios = companies[:]
+    item = pack_tv_item(
+        tv_id=movie_id,
+        title=detail.get("title") or detail.get("original_title") or f"Movie {movie_id}",
+        synopsis=synopsis,
+        genres=genres,
+        image=f"{TMDB_IMG}/w500{poster}" if poster else "",
+        banner=f"{TMDB_IMG}/w780{backdrop}" if backdrop else "",
+        score=vote,
+        popularity=pop,
+        year=year,
+        episodes=0,
+        network=studios[0] if studios else "",
+        status=detail.get("status") or "",
+        related=related,
+        anime=anime,
+        origin_country=origin,
+        original_language=original_language,
+        keywords=keywords,
+        show_type="Movie",
+        companies=companies,
+        content_rating=pick_movie_certification(detail.get("release_dates")),
+        creators=creators,
+        cast=cast,
+        vote_count=vote_count,
+        first_air=released,
+        last_air=released,
+        review_count=review_count,
+        review_score=review_score,
+        seasons=0,
+        kind="movie",
+        runtime=int(detail.get("runtime") or 0),
+    )
+    return item, edges, similar_only
+
+
+def _ingest_packed(
+    items: list[dict],
+    collab: dict[str, dict[str, float]],
+    similar_only: dict[str, set[str]],
+    item: dict,
+    edges: dict[str, float],
+    sim_only: set[str],
+) -> None:
+    items.append(item)
+    src = item_key(item)
+    if sim_only:
+        similar_only[src] |= set(sim_only)
+    for dst, weight in edges.items():
+        collab[src][dst] = collab[src].get(dst, 0.0) + weight
+        collab[dst][src] = collab[dst].get(src, 0.0) + weight * 0.65
+
+
+def sync_tmdb(
+    api_key: str, max_titles: int, max_movies: int = 1000
+) -> tuple[list[dict], dict[str, dict[str, float]]]:
     ids = tmdb_collect_ids(api_key, max_titles)
     items: list[dict] = []
     collab: dict[str, dict[str, float]] = defaultdict(dict)
     similar_only: dict[str, set[str]] = defaultdict(set)
     for i, tv_id in enumerate(ids, start=1):
-        print(f"TMDB details {i}/{len(ids)} id={tv_id}…", flush=True)
+        print(f"TMDB details {i}/{len(ids)} id={tv_id}...", flush=True)
         try:
             item, edges, sim_only = tmdb_pack_show(api_key, tv_id)
         except Exception as exc:
             print(f"  skip {tv_id}: {exc}", flush=True)
             time.sleep(0.4)
             continue
-        items.append(item)
-        src = f"tv:{tv_id}"
-        if sim_only:
-            similar_only[src] |= set(sim_only)
-        for dst, weight in edges.items():
-            collab[src][dst] = collab[src].get(dst, 0.0) + weight
-            collab[dst][src] = collab[dst].get(src, 0.0) + weight * 0.65
+        _ingest_packed(items, collab, similar_only, item, edges, sim_only)
         time.sleep(0.22)
+
+    if max_movies > 0:
+        movie_ids = tmdb_collect_movie_ids(api_key, max_movies)
+        for i, movie_id in enumerate(movie_ids, start=1):
+            print(f"TMDB movie details {i}/{len(movie_ids)} id={movie_id}...", flush=True)
+            try:
+                item, edges, sim_only = tmdb_pack_movie(api_key, movie_id)
+            except Exception as exc:
+                print(f"  skip movie {movie_id}: {exc}", flush=True)
+                time.sleep(0.35)
+                continue
+            _ingest_packed(items, collab, similar_only, item, edges, sim_only)
+            time.sleep(0.22)
+
     items.sort(key=lambda row: (-row["popularity"], -row["score"], row["title"]))
     return items, prune_collab_to_catalog(items, collab, similar_only)
 
@@ -1747,8 +2110,9 @@ def write_js(path: Path, global_name: str, payload: dict) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync unified TV+anime catalog for Whisper Taste.")
-    parser.add_argument("--max", type=int, default=2000, help="Max titles to keep.")
+    parser = argparse.ArgumentParser(description="Sync unified TV+anime+movie catalog for Whisper Taste.")
+    parser.add_argument("--max", type=int, default=2000, help="Max TV titles to keep.")
+    parser.add_argument("--max-movies", type=int, default=1000, help="Max movies to keep.")
     parser.add_argument("--out", type=Path, default=ROOT / "media_tv.json")
     parser.add_argument("--out-js", type=Path, default=ROOT / "media.js")
     parser.add_argument("--out-json", type=Path, default=ROOT / "media.json")
@@ -1773,8 +2137,8 @@ def main() -> int:
     if source == "tmdb":
         if not api_key:
             raise SystemExit("TMDB_API_KEY is required for --source tmdb")
-        print("Source: TMDB (live-action + anime)", flush=True)
-        items, collab = sync_tmdb(api_key, max(50, args.max))
+        print("Source: TMDB (live-action + anime + movies)", flush=True)
+        items, collab = sync_tmdb(api_key, max(50, args.max), max(0, args.max_movies))
         source_label = "TMDB"
     else:
         print("Source: TVMaze (set TMDB_API_KEY for TMDB instead)", flush=True)
@@ -1784,12 +2148,15 @@ def main() -> int:
     compact = compact_collab(collab)
     synced = datetime.now().isoformat(timespec="seconds")
     anime_n = sum(1 for it in items if it.get("anime"))
+    movie_n = sum(1 for it in items if it.get("kind") == "movie")
+    kinds = ["tv"] + (["movie"] if movie_n else [])
     payload = {
         "source": source_label,
         "kind": "tv",
-        "kinds": ["tv"],
+        "kinds": kinds,
         "count": len(items),
         "anime": anime_n,
+        "movies": movie_n,
         "synced": synced,
         "items": items,
         "edges": compact,
@@ -1799,9 +2166,10 @@ def main() -> int:
 
     site = {
         "source": source_label,
-        "kinds": ["tv"],
+        "kinds": kinds,
         "count": len(items),
         "anime": anime_n,
+        "movies": movie_n,
         "synced": synced,
         "items": items,
     }
@@ -1818,7 +2186,7 @@ def main() -> int:
         },
     )
     print(
-        f"Wrote {len(items)} shows ({anime_n} anime) -> {args.out_js.name}; "
+        f"Wrote {len(items)} titles ({anime_n} anime, {movie_n} movies) -> {args.out_js.name}; "
         f"{payload['pairs']} collab pairs",
         flush=True,
     )
